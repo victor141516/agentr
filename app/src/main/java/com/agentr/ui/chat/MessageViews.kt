@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.CallSplit
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Edit
@@ -256,7 +257,15 @@ fun ErrorCard(message: String, canRetry: Boolean, onRetry: () -> Unit, modifier:
 
 /** Actions under a finished assistant turn. */
 @Composable
-fun TurnFooter(text: String, usage: Usage, canRegenerate: Boolean, onRegenerate: () -> Unit, modifier: Modifier = Modifier) {
+fun TurnFooter(
+    text: String,
+    usage: Usage,
+    canRegenerate: Boolean,
+    onRegenerate: () -> Unit,
+    modifier: Modifier = Modifier,
+    canFork: Boolean = false,
+    onFork: () -> Unit = {},
+) {
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier.fillMaxWidth()) {
@@ -267,6 +276,16 @@ fun TurnFooter(text: String, usage: Usage, canRegenerate: Boolean, onRegenerate:
                     contentDescription = "Copiar respuesta",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+        if (canFork) {
+            IconButton(onClick = onFork) {
+                Icon(
+                    Icons.AutoMirrored.Rounded.CallSplit,
+                    contentDescription = "Bifurcar conversación desde aquí",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }

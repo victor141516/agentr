@@ -20,11 +20,20 @@ sealed interface ChatItem {
     data class Reasoning(override val key: String, val text: String) : ChatItem
     data class Text(override val key: String, val text: String) : ChatItem
     data class Images(override val key: String, val paths: List<String>) : ChatItem
+    /** Files delivered by share_file, shown as tappable cards. */
+    data class Files(override val key: String, val paths: List<String>) : ChatItem
     data class Tools(override val key: String, val calls: List<ToolCallUi>) : ChatItem
     data class Error(override val key: String, val message: String) : ChatItem
 
     /** End of an assistant turn: copy/regenerate actions and token usage. */
-    data class TurnFooter(override val key: String, val text: String, val usage: Usage, val isLast: Boolean) : ChatItem
+    data class TurnFooter(
+        override val key: String,
+        val text: String,
+        val usage: Usage,
+        val isLast: Boolean,
+        /** Last message of the turn (assistant or tool result): a fork keeps everything up to it. */
+        val lastMessageId: String,
+    ) : ChatItem
 
     /** Compaction point: older messages are replaced by [text] in requests (still shown above). */
     data class Summary(override val key: String, val text: String, val compactedMessages: Int, val encrypted: Boolean) : ChatItem
@@ -39,12 +48,15 @@ fun buildChatItems(messages: List<ChatMessage>): List<ChatItem> {
     val pendingCalls = ArrayList<ToolCallUi>()
     var turnOpen = false
     var turnStartId = ""
+    var turnLastId = ""
     val turnText = StringBuilder()
     var turnUsage = Usage()
 
     fun flushCalls() {
         if (pendingCalls.isNotEmpty()) {
             out += ChatItem.Tools("t-${pendingCalls.first().call.id}", pendingCalls.toList())
+            val files = pendingCalls.flatMap { it.result?.files.orEmpty() }
+            if (files.isNotEmpty()) out += ChatItem.Files("d-${pendingCalls.first().call.id}", files)
             pendingCalls.clear()
         }
     }
@@ -52,7 +64,7 @@ fun buildChatItems(messages: List<ChatMessage>): List<ChatItem> {
     fun closeTurn(isLast: Boolean) {
         if (!turnOpen) return
         flushCalls()
-        out += ChatItem.TurnFooter("f-$turnStartId", turnText.toString().trim(), turnUsage, isLast)
+        out += ChatItem.TurnFooter("f-$turnStartId", turnText.toString().trim(), turnUsage, isLast, turnLastId)
         turnOpen = false
         turnText.clear()
         turnUsage = Usage()
@@ -65,7 +77,7 @@ fun buildChatItems(messages: List<ChatMessage>): List<ChatItem> {
                 out += ChatItem.User(message)
             }
 
-            Role.TOOL -> Unit
+            Role.TOOL -> if (turnOpen) turnLastId = message.id
 
             Role.SUMMARY -> {
                 closeTurn(isLast = false)
@@ -80,6 +92,7 @@ fun buildChatItems(messages: List<ChatMessage>): List<ChatItem> {
                     turnStartId = message.id
                     out += ChatItem.AssistantHeader("h-${message.id}", message.model)
                 }
+                turnLastId = message.id
                 message.usage?.let { turnUsage += it }
                 message.parts.forEachIndexed { index, part ->
                     val key = "${message.id}-$index"

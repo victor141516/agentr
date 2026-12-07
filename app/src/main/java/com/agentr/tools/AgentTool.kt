@@ -46,6 +46,8 @@ data class ToolOutput(
     val text: String,
     val images: List<File> = emptyList(),
     val isError: Boolean = false,
+    /** Files delivered to the user as cards in the chat (not sent to the model). */
+    val files: List<File> = emptyList(),
 ) {
     companion object {
         fun error(message: String) = ToolOutput(message, isError = true)
@@ -90,7 +92,7 @@ class SchemaBuilder {
     private val props = LinkedHashMap<String, JsonObject>()
     private val required = mutableListOf<String>()
 
-    private fun add(name: String, required: Boolean, obj: JsonObject) {
+    fun add(name: String, required: Boolean, obj: JsonObject) {
         props[name] = obj
         if (required) this.required += name
     }

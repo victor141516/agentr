@@ -87,6 +87,8 @@ sealed interface Part {
         val isError: Boolean = false,
         val status: ToolStatus = ToolStatus.DONE,
         val durationMs: Long = 0,
+        /** Files delivered to the user (copies inside the app's files dir), shown as tappable cards in the chat. */
+        val files: List<String> = emptyList(),
     ) : Part
 
     /**

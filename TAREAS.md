@@ -1,0 +1,83 @@
+# Tareas pendientes – Agentr
+
+## 1. Herramientas de archivos (tools/files/FileTools.kt)
+
+- [x] **edit_file** (nueva): sustituir `old_string` -> `new_string` exacto.
+  - Falla si no aparece o si aparece más de una vez (salvo `replace_all=true`).
+  - Admite varias ediciones en una llamada (`edits: [{old, new, replace_all}]`), atómicas: o todas o ninguna.
+  - Devuelve un fragmento con números de línea alrededor de cada cambio.
+- [x] **search_files -> modo grep**:
+  - Devolver `ruta:línea: texto` (+ `context_lines` opcional).
+  - `regex=true`, filtro `glob` (p. ej. `*.kt`) también al buscar contenido.
+  - Ignorar por defecto `.git`, `build`, `node_modules`, `.gradle`.
+  - Límite por archivo y total; modo `files_only` para el comportamiento actual.
+- [x] **read_file**: mostrar números de línea (estilo `cat -n`), opcional `line_numbers=false`.
+- [x] **Fallback a Shizuku**: si la app no tiene permiso sobre la ruta (p. ej. /data/local/tmp), hacer la operación vía PrivilegedShell automáticamente (leer/escribir/editar/listar/buscar).
+- [x] **Escritura atómica** (edit_file y write_file): escribir a temporal + rename; nunca dejar el original a medias.
+- [ ] (Opcional) **apply_patch**: aplicar diffs unificados / formato Codex.
+
+## 2. Ejecución de comandos (tools/shell/ShellTools.kt, device/ShizukuShell.kt)
+
+Problema actual: `run_shell` es síncrono (máx. 300 s y en la práctica la llamada se corta antes ~180 s).
+Para tareas largas hay que usar `setsid nohup ... > log &` y luego otro comando con `sleep N; tail log`.
+
+- [x] **run_shell** con `background=true` (o herramienta `shell_start`): lanza el proceso y devuelve un `job_id` al momento.
+  - El `Process` de `Shizuku.newProcess` se guarda en un registro en memoria (JobManager) dentro del servicio del agente.
+  - stdout/stderr se vuelcan a un buffer circular + archivo de log en la caché de la app.
+  - Opcionales: `cwd`, `env`, `name`.
+- [x] **shell_output(job_id, wait_seconds?, until_text?, since?, tail_lines?)**:
+  - Devuelve solo la salida nueva desde la última lectura (cursor), estado (running / exited N / killed) y duración.
+  - `wait_seconds`: esperar hasta que termine o hasta ese tiempo (sustituye a `sleep N; tail`).
+  - `until_text`/`until_regex`: volver en cuanto aparezca un texto (p. ej. "BUILD SUCCESSFUL").
+  - `filter` (regex) para devolver solo líneas que coincidan.
+- [x] **shell_kill(job_id, signal?)**: SIGTERM y, si no muere, SIGKILL al grupo de procesos completo.
+- [x] **shell_jobs**: listar trabajos con estado, comando, inicio y tamaño de salida.
+- [ ] **shell_input(job_id, text)** (opcional): escribir en stdin para procesos interactivos.
+- [x] Mejoras a `run_shell` síncrono:
+  - Si se agota el tiempo, NO matar: convertirlo en job de fondo y devolver el `job_id`.
+  - Truncado inteligente: cabeza + cola de la salida (los errores suelen estar al final), indicando dónde está el log completo.
+  - Incluir duración en el resultado.
+- [ ] Limpieza: matar jobs al parar el servicio (o mantenerlos con notificación persistente), borrar logs antiguos.
+- [ ] Notificar al agente/usuario cuando termina un job largo (opcional).
+
+## 3. Entorno Alpine (/data/local/tmp/agentr)
+
+- [ ] Compilaciones de prueba con `assembleDebug` para iterar más rápido.
+- [ ] Mantener el daemon de Gradle vivo usando los jobs de fondo.
+
+## Notas y prioridades (acordado con Víctor)
+
+Orden de trabajo:
+1. Herramientas de archivos (sección 1): edit_file, grep, números de línea, fallback a Shizuku, escritura atómica.
+2. Ejecución de comandos (sección 2).
+
+Prioridades dentro de comandos:
+- Lo más útil: que `run_shell` síncrono, al agotar el tiempo, pase el proceso a segundo plano y devuelva `job_id` en vez de matarlo.
+- Después: `background=true`, `shell_output` (salida nueva desde la última lectura + `wait_seconds` + `until_text` + `filter`), `shell_kill` (al grupo de procesos completo: proot/Gradle crean muchos hijos), `shell_jobs`.
+- Truncado cabeza + cola, duración en el resultado.
+- Para más adelante: `shell_input` (stdin) y aviso al terminar un job largo.
+
+Limitación a tener en cuenta:
+- Los jobs viven dentro del proceso de la app (el `Process` de Shizuku). Si Android mata la app, se pierden.
+  Para jobs largos, mantener el servicio en primer plano con notificación persistente (como ya hace AgentService).
+- Problema observado: en la práctica la llamada a herramienta se corta a ~180 s aunque `timeout_seconds` admita 300.
+
+## 4. Adjuntar archivos en las respuestas del agente (nueva funcionalidad)
+
+Objetivo: que el agente pueda "entregar" un archivo al usuario y que este lo abra con un toque desde el chat.
+
+- [x] **Herramienta `share_file` / `attach_file`** (ToolCategory.FILES o INTERACTION):
+  - Parámetros: `path` (obligatorio), `title` opcional, `mime_type` opcional (si no, se deduce por extensión).
+  - Valida que exista y sea legible; si está en una ruta sin permiso de la app (p. ej. /data/local/tmp), copiarlo vía Shizuku a la caché de la app.
+  - Devuelve al modelo confirmación (nombre, tamaño, tipo).
+- [x] **Modelo de datos**: guardar el adjunto en el mensaje/tool call de la conversación (ruta, nombre, tamaño, MIME) para que persista al reabrir la conversación.
+- [x] **UI del chat**: tarjeta de archivo (icono según tipo, nombre, tamaño) bajo la llamada a la herramienta o en la respuesta.
+  - Toque: abrir con `Intent.ACTION_VIEW` + URI del FileProvider existente (`${applicationId}.files`) y `FLAG_GRANT_READ_URI_PERMISSION`; si no hay app, ofrecer "Abrir con…" (chooser).
+  - Pulsación larga / menú: Compartir (ACTION_SEND), Guardar en Descargas, Copiar ruta.
+  - Imágenes: miniatura; Markdown/texto: opción de vista previa dentro de la app (opcional).
+- [x] FileProvider: no hizo falta ampliarlo; las copias se guardan en filesDir/shared (ya cubierto).
+- [x] Si el archivo original desaparece, la tarjeta lo indica en lugar de fallar.
+
+## 5. Bifurcar conversaciones
+
+- [x] Botón «Bifurcar» junto a «Copiar» en cada respuesta: clona la conversación hasta ese turno (incluidos resultados de herramientas; imágenes y archivos copiados) y abre la copia.

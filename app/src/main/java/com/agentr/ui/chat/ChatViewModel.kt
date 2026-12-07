@@ -183,6 +183,14 @@ class ChatViewModel(private val graph: AppGraph, val conversationId: String) : V
         if (run.value == null) graph.agent.regenerate(conversationId)
     }
 
+    /** Clones the conversation up to [upToMessageId] (media copied off the main thread) and reports the new id. */
+    fun fork(upToMessageId: String, onCreated: (String) -> Unit) {
+        viewModelScope.launch {
+            val fork = kotlinx.coroutines.withContext(Dispatchers.IO) { graph.conversations.fork(conversationId, upToMessageId) }
+            if (fork != null) onCreated(fork.id)
+        }
+    }
+
     fun editAndResend(messageId: String, text: String) {
         if (run.value == null) graph.agent.editAndResend(conversationId, messageId, text)
     }

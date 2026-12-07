@@ -139,6 +139,7 @@ fun AppNavigation(launches: Flow<LaunchRequest>) {
                 startVoice = args?.getBoolean("voice") ?: false,
                 onBack = { if (!nav.popBackStack(Routes.HOME, inclusive = false)) nav.navigate(Routes.HOME) },
                 onNavigate = { nav.navigate(it) },
+                onOpenConversation = { nav.openChat(it, voice = false) },
             )
         }
         settingsGraph(nav)

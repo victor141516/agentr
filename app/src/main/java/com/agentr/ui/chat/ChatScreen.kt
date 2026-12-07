@@ -138,6 +138,7 @@ fun ChatScreen(
     startVoice: Boolean,
     onBack: () -> Unit,
     onNavigate: (route: String) -> Unit,
+    onOpenConversation: (id: String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val graph = context.graph
@@ -270,6 +271,11 @@ fun ChatScreen(
         vm.regenerate()
     }
 
+    fun fork(upToMessageId: String) {
+        if (settings.haptics) haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+        vm.fork(upToMessageId, onCreated = onOpenConversation)
+    }
+
     val c = conversation ?: return
     val running = run != null
 
@@ -355,6 +361,7 @@ fun ChatScreen(
                         lastIsUser = c.messages.lastOrNull { it.role != MessageRole.TOOL }?.role == MessageRole.USER,
                         onEdit = { id, text -> dialog = ChatDialog.Edit(id, text) },
                         onRegenerate = ::regenerate,
+                        onFork = ::fork,
                         onApproval = { approved, always -> vm.respondApproval(approved, always) },
                         onAnswer = vm::answerQuestion,
                         onOpenImage = { viewerImage = File(it) },
@@ -489,6 +496,7 @@ private fun MessageList(
     lastIsUser: Boolean,
     onEdit: (messageId: String, text: String) -> Unit,
     onRegenerate: () -> Unit,
+    onFork: (upToMessageId: String) -> Unit,
     onApproval: (approved: Boolean, always: Boolean) -> Unit,
     onAnswer: (String) -> Unit,
     onOpenImage: (String) -> Unit,
@@ -543,6 +551,7 @@ private fun MessageList(
                 is ChatItem.Reasoning -> ReasoningSection(item.text)
                 is ChatItem.Text -> Markdown(item.text)
                 is ChatItem.Images -> ImageStrip(item.paths, onOpenImage)
+                is ChatItem.Files -> FileCards(item.paths)
                 is ChatItem.Tools -> ToolCallGroup(
                     calls = item.calls,
                     running = running,
@@ -556,6 +565,8 @@ private fun MessageList(
                     usage = item.usage,
                     canRegenerate = item.isLast && !running,
                     onRegenerate = onRegenerate,
+                    canFork = !(item.isLast && running),
+                    onFork = { onFork(item.lastMessageId) },
                 )
 
                 is ChatItem.Summary -> SummarySeparator(item.text, item.compactedMessages, item.encrypted)

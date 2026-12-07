@@ -71,6 +71,52 @@ class ConversationRepository(context: Context, private val scope: CoroutineScope
 
     fun rename(id: String, title: String) = update(id, touch = false) { it.copy(title = title) }
 
+    /**
+     * New conversation with the messages of [id] up to and including [upToMessageId]. Images and delivered
+     * files are copied, so deleting either conversation never breaks the other. Returns null if not found.
+     */
+    fun fork(id: String, upToMessageId: String): Conversation? {
+        val source = get(id) ?: return null
+        val end = source.messages.indexOfFirst { it.id == upToMessageId }
+        if (end < 0) return null
+        val kept = source.messages.subList(0, end + 1).map { m -> m.copy(parts = m.parts.map(::copyMedia)) }
+        val now = System.currentTimeMillis()
+        val baseTitle = source.title.replace(Regex(" \\(bifurcación( \\d+)?\\)$"), "")
+        val n = state.value.count { it.title == "$baseTitle (bifurcación)" || it.title.startsWith("$baseTitle (bifurcación ") }
+        val fork = Conversation(
+            id = UUID.randomUUID().toString(),
+            title = if (n == 0) "$baseTitle (bifurcación)" else "$baseTitle (bifurcación ${n + 1})",
+            createdAt = now,
+            updatedAt = now,
+            messages = kept,
+            usage = kept.mapNotNull { it.usage }.fold(com.agentr.core.model.Usage()) { a, b -> a + b },
+            contextTokens = if (end == source.messages.lastIndex) source.contextTokens else 0,
+            trimBeforeId = source.trimBeforeId?.takeIf { t -> kept.any { it.id == t } },
+        )
+        state.update { sorted(it + fork) }
+        persist(fork.id)
+        return fork
+    }
+
+    private fun copyMedia(p: com.agentr.core.model.Part): com.agentr.core.model.Part = when (p) {
+        is com.agentr.core.model.Part.Image -> p.copy(path = copyFile(p.path))
+        is com.agentr.core.model.Part.ToolResult -> p.copy(images = p.images.map(::copyFile), files = p.files.map(::copyFile))
+        else -> p
+    }
+
+    /** Copy next to the original (delivered files get their own folder to keep their name); the original path on failure. */
+    private fun copyFile(path: String): String = runCatching {
+        val src = File(path)
+        if (!src.isFile) return path
+        val dst = if (src.parentFile?.parentFile?.name == "shared") {
+            File(File(src.parentFile!!.parentFile, "${System.currentTimeMillis()}-${UUID.randomUUID().toString().take(6)}"), src.name)
+        } else {
+            File(src.parentFile, "${src.nameWithoutExtension}_f${UUID.randomUUID().toString().take(6)}.${src.extension}")
+        }
+        dst.parentFile?.mkdirs()
+        src.copyTo(dst).absolutePath
+    }.getOrDefault(path)
+
     fun setPinned(id: String, pinned: Boolean) = update(id, touch = false) { it.copy(pinned = pinned) }
 
     fun delete(id: String) {
@@ -98,11 +144,16 @@ class ConversationRepository(context: Context, private val scope: CoroutineScope
             m.parts.flatMap { p ->
                 when (p) {
                     is com.agentr.core.model.Part.Image -> listOf(p.path)
-                    is com.agentr.core.model.Part.ToolResult -> p.images
+                    is com.agentr.core.model.Part.ToolResult -> p.images + p.files
                     else -> emptyList()
                 }
             }
-        }.forEach { File(it).delete() }
+        }.forEach { path ->
+            val f = File(path)
+            f.delete()
+            // Delivered files live alone in a timestamped folder under filesDir/shared: remove it too.
+            f.parentFile?.takeIf { it.parentFile?.name == "shared" && it.list().isNullOrEmpty() }?.delete()
+        }
     }
 
     private fun persist(id: String) {

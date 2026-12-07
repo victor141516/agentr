@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import rikka.shizuku.Shizuku
@@ -30,8 +31,11 @@ sealed interface PrivilegedShell {
     /** Runs [command] with `sh -c`. Never throws for command failures: they are reported in the [ShellResult]. */
     suspend fun exec(command: String, timeoutMs: Long = 30_000): ShellResult
 
-    /** Runs [command] and returns its raw stdout; throws [IOException] when it fails. */
-    suspend fun execBytes(command: String, timeoutMs: Long = 30_000): ByteArray
+    /** Starts [command] with `sh -c` and returns the live process (the caller owns its streams); throws [IOException]. */
+    suspend fun spawn(command: String): Process
+
+    /** Runs [command] (feeding [input] to its stdin when given) and returns its raw stdout; throws [IOException] when it fails. */
+    suspend fun execBytes(command: String, timeoutMs: Long = 30_000, input: ByteArray? = null): ByteArray
 
     companion object {
         /** Shizuku when granted, else root, else null. */
@@ -81,9 +85,14 @@ object ShizukuShell : PrivilegedShell {
         ShellResult(-1, "", e.message ?: "Shizuku failed")
     }
 
-    override suspend fun execBytes(command: String, timeoutMs: Long): ByteArray {
+    override suspend fun spawn(command: String): Process {
         ensureReady()
-        return ProcessRunner.run(timeoutMs, ProcessRunner.BINARY_LIMIT) { start(command) }.requireBytes(command)
+        return start(command)
+    }
+
+    override suspend fun execBytes(command: String, timeoutMs: Long, input: ByteArray?): ByteArray {
+        ensureReady()
+        return ProcessRunner.run(timeoutMs, ProcessRunner.BINARY_LIMIT, input) { start(command) }.requireBytes(command)
     }
 }
 
@@ -133,9 +142,14 @@ object RootShell : PrivilegedShell {
         ShellResult(-1, "", e.message ?: "su failed")
     }
 
-    override suspend fun execBytes(command: String, timeoutMs: Long): ByteArray {
+    override suspend fun spawn(command: String): Process {
         ensureGranted()
-        return ProcessRunner.run(timeoutMs, ProcessRunner.BINARY_LIMIT) { start(command) }.requireBytes(command)
+        return start(command)
+    }
+
+    override suspend fun execBytes(command: String, timeoutMs: Long, input: ByteArray?): ByteArray {
+        ensureGranted()
+        return ProcessRunner.run(timeoutMs, ProcessRunner.BINARY_LIMIT, input) { start(command) }.requireBytes(command)
     }
 }
 
@@ -176,9 +190,10 @@ private object ProcessRunner {
     /** Blocking pipe readers and waitFor live here so a stuck binder call never blocks the caller's cancellation. */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    suspend fun run(timeoutMs: Long, stdoutLimit: Int, start: () -> Process): RawProcessResult = withContext(Dispatchers.IO) {
+    suspend fun run(timeoutMs: Long, stdoutLimit: Int, input: ByteArray? = null, start: () -> Process): RawProcessResult = withContext(Dispatchers.IO) {
         val process = start()
-        runCatching { process.outputStream.close() }
+        if (input == null) runCatching { process.outputStream.close() }
+        else scope.launch { runCatching { process.outputStream.use { it.write(input); it.flush() } } }
         val out = scope.async { process.inputStream.readCapped(stdoutLimit) }
         val err = scope.async { process.errorStream.readCapped(STDERR_LIMIT) }
         val exit = scope.async { process.waitFor() }

@@ -441,6 +441,7 @@ class AgentManager(private val graph: AppGraph) {
             Part.ToolResult(
                 call.id, call.name, out.text, out.images.map { it.absolutePath }, out.isError,
                 if (out.isError) ToolStatus.ERROR else ToolStatus.DONE, elapsed(),
+                files = out.files.map { it.absolutePath },
             )
         } catch (e: TimeoutCancellationException) {
             Part.ToolResult(call.id, call.name, "Timed out after ${TOOL_TIMEOUT_MS / 1000} s.", isError = true, status = ToolStatus.ERROR, durationMs = elapsed())
