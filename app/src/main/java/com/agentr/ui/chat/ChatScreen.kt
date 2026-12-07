@@ -99,6 +99,10 @@ import com.agentr.core.model.Conversation
 import com.agentr.core.model.Role as MessageRole
 import com.agentr.core.settings.AppSettings
 import com.agentr.core.settings.VoiceEngine
+import com.agentr.voice.ReadAloud
+import com.agentr.voice.ConversationMode
+import androidx.compose.material.icons.rounded.Headset
+import androidx.compose.material.icons.rounded.HeadsetOff
 import com.agentr.graph
 import com.agentr.ui.components.ConfirmDialog
 import com.agentr.ui.components.ImageViewerDialog
@@ -182,6 +186,8 @@ fun ChatScreen(
                     if (AppVisibility.visibleConversationId == conversationId) AppVisibility.visibleConversationId = null
                     // Background apps cannot record; keep what was said so far.
                     vm.finishDictation()
+                    // The conversation mode keeps talking in the background; plain read-aloud stops.
+                    if (ConversationMode.activeConversationId == null) ReadAloud.stop()
                 }
                 else -> Unit
             }
@@ -214,6 +220,7 @@ fun ChatScreen(
         }
     }
     fun launchVoice() {
+        ReadAloud.stop()
         if (settings.voiceEngine != VoiceEngine.SYSTEM) {
             // Claude / Codex: the transcript streams straight into the composer.
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
@@ -263,7 +270,44 @@ fun ChatScreen(
             return
         }
         val sent = if (text != null) vm.sendText(text) else vm.sendComposer()
-        if (sent) afterSend()
+        if (sent) { ReadAloud.stop(); afterSend() }
+    }
+
+    val speakingKey by ReadAloud.speaking.collectAsStateWithLifecycle()
+    val conversationState by ConversationMode.state.collectAsStateWithLifecycle()
+    val inConversation = conversationState?.conversationId == conversationId
+    val conversationEnd by ConversationMode.lastEnd.collectAsStateWithLifecycle()
+    LaunchedEffect(conversationEnd) {
+        conversationEnd?.let { ConversationMode.lastEnd.value = null; snackbar.showSnackbar(it) }
+    }
+    val conversationMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) ConversationMode.start(context, graph, conversationId)
+        else scope.launch { snackbar.showSnackbar("Agentr necesita permiso de micrófono para el modo conversación") }
+    }
+    fun toggleConversation() {
+        if (inConversation) { ConversationMode.stop(null); return }
+        if (!authReady) { submit(); return }
+        ReadAloud.stop()
+        if (settings.haptics) haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            ConversationMode.start(context, graph, conversationId)
+        } else {
+            conversationMic.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+    fun readAloud(key: String, text: String) {
+        if (speakingKey == key) { ReadAloud.stop(); return }
+        scope.launch { ReadAloud.speak(context, key, text, settings.ttsVoice, settings.ttsRatePercent) }
+    }
+    // Auto-read: when a run ends while this chat is on screen, read the turn that just finished.
+    var wasRunning by remember { mutableStateOf(run != null) }
+    LaunchedEffect(run != null) {
+        val running = run != null
+        if (wasRunning && !running && settings.ttsAutoRead) {
+            items.lastOrNull { it is ChatItem.TurnFooter }?.let { it as ChatItem.TurnFooter }
+                ?.takeIf { it.text.isNotBlank() }?.let { readAloud(it.key, it.text) }
+        }
+        wasRunning = running
     }
 
     fun regenerate() {
@@ -298,6 +342,13 @@ fun ChatScreen(
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Volver") }
                 },
                 actions = {
+                    IconButton(onClick = ::toggleConversation) {
+                        Icon(
+                            if (inConversation) Icons.Rounded.HeadsetOff else Icons.Rounded.Headset,
+                            contentDescription = if (inConversation) "Terminar modo conversación" else "Modo conversación",
+                            tint = if (inConversation) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Unspecified,
+                        )
+                    }
                     IconButton(onClick = { modelSheet = true }) {
                         Icon(Icons.Rounded.Tune, contentDescription = "Modelo y razonamiento")
                     }
@@ -362,6 +413,8 @@ fun ChatScreen(
                         onEdit = { id, text -> dialog = ChatDialog.Edit(id, text) },
                         onRegenerate = ::regenerate,
                         onFork = ::fork,
+                        speakingKey = speakingKey,
+                        onReadAloud = ::readAloud,
                         onApproval = { approved, always -> vm.respondApproval(approved, always) },
                         onAnswer = vm::answerQuestion,
                         onOpenImage = { viewerImage = File(it) },
@@ -386,6 +439,9 @@ fun ChatScreen(
             }
             if (!authReady) {
                 AuthBanner(onConnect = { onNavigate("settings/account") })
+            }
+            conversationState?.takeIf { it.conversationId == conversationId }?.let { s ->
+                ConversationPanel(s, onTap = ConversationMode::interrupt, onStop = { ConversationMode.stop(null) })
             }
             Composer(
                 value = vm.input,
@@ -497,6 +553,8 @@ private fun MessageList(
     onEdit: (messageId: String, text: String) -> Unit,
     onRegenerate: () -> Unit,
     onFork: (upToMessageId: String) -> Unit,
+    speakingKey: String?,
+    onReadAloud: (key: String, text: String) -> Unit,
     onApproval: (approved: Boolean, always: Boolean) -> Unit,
     onAnswer: (String) -> Unit,
     onOpenImage: (String) -> Unit,
@@ -567,6 +625,8 @@ private fun MessageList(
                     onRegenerate = onRegenerate,
                     canFork = !(item.isLast && running),
                     onFork = { onFork(item.lastMessageId) },
+                    speaking = speakingKey == item.key,
+                    onReadAloud = { onReadAloud(item.key, item.text) },
                 )
 
                 is ChatItem.Summary -> SummarySeparator(item.text, item.compactedMessages, item.encrypted)

@@ -108,6 +108,8 @@ internal fun PersonalizationScreen(onBack: () -> Unit, onOpenMemory: () -> Unit)
                 ) { graph.updateSettings { it.copy(voiceEngine = engine) } }
             }
         }
+
+        readAloudSection(graph, settings)
     }
 }
 

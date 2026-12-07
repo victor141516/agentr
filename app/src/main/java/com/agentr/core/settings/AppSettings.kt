@@ -81,6 +81,12 @@ data class AppSettings(
     val memoryEnabled: Boolean = true,
     /** Speech-to-text used for dictation (chat microphone and the floating bubble). */
     val voiceEngine: VoiceEngine = VoiceEngine.SYSTEM,
+    /** Read-aloud voice name from the system TTS engine (empty = the engine's default Spanish voice). */
+    val ttsVoice: String = "",
+    /** Speech rate in percent (100 = normal). */
+    val ttsRatePercent: Int = 100,
+    /** Read every new answer aloud when the agent finishes (only while the chat is on screen). */
+    val ttsAutoRead: Boolean = false,
     /** Base URL overrides (empty = official endpoint). Used for proxies and the mock server. */
     val openaiBaseUrl: String = "",
     val anthropicBaseUrl: String = "",

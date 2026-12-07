@@ -81,3 +81,20 @@ Objetivo: que el agente pueda "entregar" un archivo al usuario y que este lo abr
 ## 5. Bifurcar conversaciones
 
 - [x] Botón «Bifurcar» junto a «Copiar» en cada respuesta: clona la conversación hasta ese turno (incluidos resultados de herramientas; imágenes y archivos copiados) y abre la copia.
+
+## 6. Lectura en voz alta
+
+- [x] Botón «Leer en voz alta» en cada respuesta (pulsar de nuevo para parar), con el motor de voz del sistema.
+- [x] Limpieza de Markdown para la voz (código, tablas, enlaces, listas, énfasis) y troceado por frases (<4000 caracteres).
+- [x] Ajustes › Personalización › Lectura en voz alta: voz (las españolas primero), velocidad, lectura automática al terminar.
+- [x] Se para al dictar, al enviar o al salir del chat.
+- [ ] (Opcional) Motor de OpenAI TTS con clave de API.
+
+## 7. Modo conversación
+
+- [x] Botón de auriculares en el chat: escucha → envía al hacer una pausa → el agente trabaja → lee la respuesta → vuelve a escuchar.
+- [x] Transcripción con Claude o Codex si hay sesión (el elegido en Ajustes primero); si no, reconocedor de Android.
+- [x] Funciona en segundo plano: servicio en primer plano de tipo micrófono con notificación (Interrumpir / Terminar).
+- [x] Se termina con el botón, la notificación, diciendo «terminar/para/basta» o tras 2 rondas sin hablar.
+- [x] Mientras está activo, el agente responde breve y sin Markdown (instrucción en el system prompt).
+- [ ] Escuchar mientras habla (barge-in por voz) con cancelación de eco.

@@ -71,6 +71,11 @@ object SystemPrompt {
                 if (memories.isEmpty()) appendLine("(empty)")
                 memories.forEach { appendLine("- [${it.id}] ${it.text}") }
             }
+            if (com.agentr.voice.ConversationMode.state.value != null) {
+                appendLine()
+                appendLine("## Voice conversation mode is ON")
+                appendLine("The user is talking to you hands-free: their messages are speech transcriptions (expect small recognition errors) and your final answer will be read aloud by text-to-speech. Answer briefly and conversationally, in plain spoken sentences: no Markdown, tables, lists, code blocks, URLs or emoji. Say numbers and times naturally. Keep using tools normally; only the final text is spoken.")
+            }
             if (settings.customInstructions.isNotBlank()) {
                 appendLine()
                 appendLine("## User's custom instructions")
