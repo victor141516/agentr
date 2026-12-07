@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Agentr</string>
+    <string name="tile_label">Agentr</string>
+    <string name="accessibility_description">Permite que el agente de Agentr lea la pantalla, haga capturas y toque, deslice o escriba en otras aplicaciones cuando se lo pidas. El agente solo actúa mientras ejecuta una tarea tuya.</string>
+</resources>

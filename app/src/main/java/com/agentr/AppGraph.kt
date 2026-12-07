@@ -1,0 +1,50 @@
+package com.agentr
+
+import android.app.Application
+import android.content.Context
+import com.agentr.agent.AgentManager
+import com.agentr.agent.RoutineScheduler
+import com.agentr.auth.AuthManager
+import com.agentr.auth.ClaudeCodeVersion
+import com.agentr.auth.CredentialStore
+import com.agentr.core.settings.SettingsRepository
+import com.agentr.core.store.ConversationRepository
+import com.agentr.core.store.MemoryRepository
+import com.agentr.core.store.RoutineRepository
+import com.agentr.llm.ModelCatalog
+import com.agentr.llm.ProviderFactory
+import com.agentr.tools.ToolRegistry
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
+
+/** Process-wide singletons. Access with `context.graph`. */
+class AppGraph(val app: Application) {
+    /** Outlives screens: agent runs keep going while the user is in other apps. */
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    val http: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.MINUTES)
+            .writeTimeout(60, TimeUnit.SECONDS)
+            .build()
+    }
+
+    val settings by lazy { SettingsRepository(app, scope) }
+    val credentials by lazy { CredentialStore(app) }
+    val auth by lazy { AuthManager(this) }
+    val conversations by lazy { ConversationRepository(app, scope) }
+    val memory by lazy { MemoryRepository(app) }
+    val routines by lazy { RoutineRepository(app) }
+    val claudeCode by lazy { ClaudeCodeVersion(this) }
+    val routineScheduler by lazy { RoutineScheduler(this) }
+    val providers by lazy { ProviderFactory(this) }
+    val models by lazy { ModelCatalog(this) }
+    val tools by lazy { ToolRegistry() }
+    val agent by lazy { AgentManager(this) }
+}
+
+val Context.graph: AppGraph get() = (applicationContext as AgentrApp).graph

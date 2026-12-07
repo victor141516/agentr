@@ -1,0 +1,315 @@
+package com.agentr.device.overlay
+
+import android.view.MotionEvent
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Compress
+import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Gavel
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.QuestionAnswer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Badge
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInteropFilter
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.agentr.agent.RunPhase
+import com.agentr.graph
+import com.agentr.ui.components.categoryIcon
+import kotlinx.coroutines.delay
+
+private const val CALLOUT_MS = 4_500L
+
+/** Bubble plus the callout explaining the current step, laid out towards the screen centre. */
+@Composable
+internal fun BubbleWindow() {
+    val ui = AgentOverlay.ui.value ?: return
+    val dockRight = AgentOverlay.dockRight.value
+    val dragging = AgentOverlay.dragging.value
+    val run = ui.run
+    val approval = run?.pendingApproval
+    val question = run?.pendingQuestion
+    val waiting = approval != null || question != null
+
+    // Each new step (or the end of the run) shows the callout for a few seconds; approvals and questions stay.
+    var calloutVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(run?.status, run?.step, approval?.id, question?.id, ui.outcome, ui.queued.size, AgentOverlay.calloutRequest.intValue) {
+        calloutVisible = true
+        if (!waiting) {
+            delay(CALLOUT_MS)
+            calloutVisible = false
+        }
+    }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.padding(AgentOverlay.WINDOW_PADDING_DP.dp),
+    ) {
+        val callout: @Composable () -> Unit = {
+            AnimatedVisibility(
+                visible = calloutVisible && !dragging,
+                enter = fadeIn() + expandHorizontally(expandFrom = if (dockRight) Alignment.End else Alignment.Start),
+                exit = if (dragging) ExitTransition.None else fadeOut() + shrinkHorizontally(shrinkTowards = if (dockRight) Alignment.End else Alignment.Start),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (!dockRight) Spacer(Modifier.width(8.dp))
+                    Callout(ui)
+                    if (dockRight) Spacer(Modifier.width(8.dp))
+                }
+            }
+        }
+        if (dockRight) callout()
+        Bubble(ui)
+        if (!dockRight) callout()
+    }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun Bubble(ui: BubbleUi) {
+    val context = LocalContext.current
+    val run = ui.run
+    val working = run != null
+    val colors = MaterialTheme.colorScheme
+    val waiting = run?.pendingApproval != null || run?.pendingQuestion != null
+    val container = when {
+        waiting -> colors.tertiaryContainer
+        working -> colors.primaryContainer
+        ui.outcome is Outcome.Failed -> colors.errorContainer
+        else -> colors.primary
+    }
+    val content = when {
+        waiting -> colors.onTertiaryContainer
+        working -> colors.onPrimaryContainer
+        ui.outcome is Outcome.Failed -> colors.onErrorContainer
+        else -> colors.onPrimary
+    }
+    val icon: ImageVector = when (run?.phase) {
+        null -> Icons.Rounded.Mic
+        RunPhase.THINKING -> Icons.Rounded.Psychology
+        RunPhase.WRITING -> Icons.Rounded.EditNote
+        RunPhase.TOOL -> categoryIcon(run.activeTool?.let { context.graph.tools.byName(it)?.category })
+        RunPhase.WAITING_APPROVAL -> Icons.Rounded.Gavel
+        RunPhase.WAITING_ANSWER -> Icons.Rounded.QuestionAnswer
+        RunPhase.COMPACTING -> Icons.Rounded.Compress
+    }
+    val label = if (working) "Agentr: ${run!!.status}. Toca para dictar un mensaje" else "Agentr: toca para dictar un mensaje"
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(AgentOverlay.BUBBLE_DP.dp)
+            .semantics {
+                contentDescription = label
+                onClick(label = "Dictar mensaje") { AgentOverlay.onBubbleTap(); true }
+            }
+            .pointerInteropFilter { e ->
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> AgentOverlay.onTouchDown(e.rawX, e.rawY, e.x, e.y)
+                    MotionEvent.ACTION_MOVE -> AgentOverlay.onTouchMove(e.rawX, e.rawY)
+                    MotionEvent.ACTION_UP -> if (AgentOverlay.onTouchUp(e.rawX, e.rawY)) AgentOverlay.onBubbleTap()
+                    MotionEvent.ACTION_CANCEL -> AgentOverlay.onTouchUp(e.rawX, e.rawY)
+                }
+                true
+            },
+    ) {
+        Surface(shape = CircleShape, color = container, contentColor = content, shadowElevation = 6.dp, modifier = Modifier.size(48.dp)) {
+            Box(contentAlignment = Alignment.Center) {
+                AnimatedContent(icon, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "bubble icon") { vector ->
+                    Icon(vector, contentDescription = null, modifier = Modifier.size(24.dp))
+                }
+            }
+        }
+        if (working) {
+            CircularProgressIndicator(
+                color = colors.primary,
+                strokeWidth = 3.dp,
+                modifier = Modifier.size(AgentOverlay.BUBBLE_DP.dp),
+            )
+        }
+        if (ui.others > 0) {
+            Badge(modifier = Modifier.align(Alignment.TopEnd)) { Text("+${ui.others}") }
+        }
+    }
+}
+
+@Composable
+private fun Callout(ui: BubbleUi) {
+    val run = ui.run
+    val approval = run?.pendingApproval
+    val question = run?.pendingQuestion
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shadowElevation = 6.dp,
+        modifier = Modifier
+            .widthIn(max = 280.dp)
+            .clickable(onClickLabel = "Abrir la conversación") { AgentOverlay.openConversation() },
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(start = 16.dp, end = if (run != null && approval == null && question == null) 4.dp else 16.dp, top = 10.dp, bottom = 10.dp),
+        ) {
+            when {
+                approval != null -> {
+                    Caption("Agentr necesita tu permiso")
+                    Text(
+                        "¿Permitir «${approval.toolTitle}»?",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(approval.summary, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
+                        OutlinedButton(onClick = { AgentOverlay.answerApproval(false) }) { Text("Denegar") }
+                        Button(onClick = { AgentOverlay.answerApproval(true) }) { Text("Permitir") }
+                    }
+                }
+
+                question != null -> {
+                    Caption("Agentr te pregunta")
+                    Text(question.question, style = MaterialTheme.typography.titleSmall, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .heightIn(max = 280.dp)
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        question.options.forEach { option ->
+                            FilledTonalButton(onClick = { AgentOverlay.answerQuestion(option) }, modifier = Modifier.fillMaxWidth()) {
+                                Text(option, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                    if (question.allowOther) {
+                        Text(
+                            "O toca la burbuja para responder por voz",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                run != null -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Caption(if (run.step > 0) "Agentr · paso ${run.step}" else "Agentr")
+                        Text(run.status, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (ui.queued.isNotEmpty()) {
+                            Text(
+                                "Mensaje en cola: «${ui.queued.last()}»",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    FilledTonalIconButton(
+                        onClick = { AgentOverlay.stop() },
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        ),
+                        modifier = Modifier.padding(start = 4.dp).size(36.dp),
+                    ) { Icon(Icons.Rounded.Stop, contentDescription = "Detener agente", modifier = Modifier.size(18.dp)) }
+                }
+
+                else -> {
+                    val (icon, title) = when (val o = ui.outcome) {
+                        is Outcome.Failed -> Icons.Rounded.ErrorOutline to "Error: ${o.message}"
+                        Outcome.Stopped -> Icons.Rounded.Close to "Detenido"
+                        else -> Icons.Rounded.CheckCircle to "Listo"
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                        Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    Text(
+                        "Toca la burbuja para responder por voz",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Caption(text: String) {
+    Text(text, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
+}
+
+/** ✕ target shown at the bottom while the bubble is dragged; dropping on it hides the bubble. */
+@Composable
+internal fun DismissTarget() {
+    val over = AgentOverlay.overDismiss.value
+    val scale by animateFloatAsState(if (over) 1.2f else 1f, label = "target scale")
+    Box(Modifier.padding(AgentOverlay.WINDOW_PADDING_DP.dp)) {
+        Surface(
+            shape = CircleShape,
+            color = if (over) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.inverseSurface,
+            contentColor = if (over) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.inverseOnSurface,
+            shadowElevation = 6.dp,
+            modifier = Modifier.size(AgentOverlay.TARGET_DP.dp).scale(scale),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.Close, contentDescription = "Soltar aquí para ocultar la burbuja", modifier = Modifier.size(28.dp))
+            }
+        }
+    }
+}

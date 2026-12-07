@@ -1,0 +1,496 @@
+package com.agentr.agent
+
+import android.net.Uri
+import android.os.SystemClock
+import com.agentr.AppGraph
+import com.agentr.core.AppJson
+import com.agentr.core.MediaFiles
+import com.agentr.core.model.ChatMessage
+import com.agentr.core.model.Part
+import com.agentr.core.model.Role
+import com.agentr.core.model.Routine
+import com.agentr.core.model.ToolStatus
+import com.agentr.core.model.Usage
+import com.agentr.core.settings.AppSettings
+import com.agentr.core.settings.AuthMethod
+import com.agentr.llm.LlmEvent
+import com.agentr.llm.LlmException
+import com.agentr.llm.LlmRequest
+import com.agentr.llm.ContextView
+import com.agentr.llm.ToolSpec
+import com.agentr.tools.AgentTool
+import com.agentr.tools.ToolContext
+import com.agentr.tools.ToolException
+import com.agentr.tools.ToolRisk
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+
+enum class RunPhase { THINKING, WRITING, TOOL, WAITING_APPROVAL, WAITING_ANSWER, COMPACTING }
+
+data class ApprovalRequest(
+    val id: String,
+    val toolName: String,
+    val toolTitle: String,
+    /** Spanish one-liner from AgentTool.summarize. */
+    val summary: String,
+    val argumentsJson: String,
+)
+
+/** A question from `ask_user` waiting for the user to pick one of [options]. */
+data class QuestionRequest(
+    /** Id of the tool call asking. */
+    val id: String,
+    val question: String,
+    val options: List<String>,
+    /** The user may also type or dictate an answer of their own. */
+    val allowOther: Boolean,
+)
+
+/** Live state of a running turn; persisted messages live in the ConversationRepository. */
+data class LiveRun(
+    val conversationId: String,
+    val phase: RunPhase = RunPhase.THINKING,
+    val step: Int = 0,
+    /** Spanish status line, e.g. "Tocando «Enviar»". */
+    val status: String = "Pensando…",
+    /** Assistant text streamed so far in the current step (not yet persisted). */
+    val draftText: String = "",
+    /** Reasoning summary streamed so far in the current step. */
+    val draftReasoning: String = "",
+    /** Name of the tool executing right now. */
+    val activeTool: String? = null,
+    val pendingApproval: ApprovalRequest? = null,
+    val pendingQuestion: QuestionRequest? = null,
+    val startedAt: Long = System.currentTimeMillis(),
+)
+
+class AgentManager(private val graph: AppGraph) {
+    private val _runs = MutableStateFlow<Map<String, LiveRun>>(emptyMap())
+
+    /** Running turns keyed by conversation id. */
+    val runs: StateFlow<Map<String, LiveRun>> = _runs.asStateFlow()
+
+    private val jobs = ConcurrentHashMap<String, Job>()
+    private val approvals = ConcurrentHashMap<String, Pair<String, CompletableDeferred<Boolean>>>()
+    private val questions = ConcurrentHashMap<String, CompletableDeferred<String>>()
+    private val compactor = ContextCompactor(graph)
+
+    fun isRunning(conversationId: String) = jobs[conversationId]?.isActive == true
+
+    private val _queued = MutableStateFlow<Map<String, List<String>>>(emptyMap())
+
+    /** Messages waiting for the current run of each conversation to finish. */
+    val queued: StateFlow<Map<String, List<String>>> = _queued.asStateFlow()
+
+    enum class Delivery { SENT, QUEUED }
+
+    /** Sends [text] now, or queues it to be sent as soon as the conversation's current run finishes. */
+    fun sendOrQueue(conversationId: String, text: String): Delivery {
+        if (text.isBlank()) return Delivery.SENT
+        // A question is waiting: what the user says is the answer.
+        if (answerQuestion(conversationId, text)) return Delivery.SENT
+        synchronized(jobs) {
+            if (isRunning(conversationId)) {
+                _queued.update { it + (conversationId to (it[conversationId].orEmpty() + text.trim())) }
+                return Delivery.QUEUED
+            }
+        }
+        send(conversationId, text)
+        return Delivery.SENT
+    }
+
+    /** Appends a user message (with optional image attachments) and starts the agent loop. */
+    fun send(conversationId: String, text: String, attachments: List<Uri> = emptyList()) {
+        if (text.isBlank() && attachments.isEmpty()) return
+        launchRun(conversationId) {
+            val images = withContext(Dispatchers.IO) {
+                attachments.mapNotNull { uri -> runCatching { MediaFiles.importImage(graph.app, uri) }.getOrNull() }
+            }
+            val parts = buildList<Part> {
+                images.forEach { add(Part.Image(it.absolutePath)) }
+                if (text.isNotBlank()) add(Part.Text(text.trim()))
+            }
+            val message = ChatMessage(UUID.randomUUID().toString(), Role.USER, parts, System.currentTimeMillis())
+            graph.conversations.update(conversationId) { c ->
+                val title = if (c.messages.none { it.role == Role.USER } && graph.settings.current.autoTitle && c.title == DEFAULT_TITLE) {
+                    autoTitle(text, images.isNotEmpty())
+                } else c.title
+                c.copy(messages = c.messages + message, title = title)
+            }
+        }
+    }
+
+    /** Creates a conversation for [routine], starts it and returns the conversation id. */
+    fun startRoutine(routine: Routine): String {
+        val conv = graph.conversations.create(title = routine.name, routineId = routine.id)
+        send(conv.id, routine.prompt)
+        return conv.id
+    }
+
+    /** Suspends until the run of [conversationId] finishes. */
+    suspend fun awaitIdle(conversationId: String) {
+        runs.first { conversationId !in it }
+        jobs[conversationId]?.join()
+    }
+
+    fun stop(conversationId: String) {
+        jobs[conversationId]?.cancel()
+    }
+
+    fun stopAll() {
+        jobs.values.forEach { it.cancel() }
+    }
+
+    fun respondApproval(conversationId: String, approved: Boolean, alwaysAllow: Boolean = false) {
+        val (toolName, deferred) = approvals[conversationId] ?: return
+        if (approved && alwaysAllow) {
+            graph.scope.launch { graph.settings.update { it.copy(alwaysAllowedTools = it.alwaysAllowedTools + toolName) } }
+        }
+        deferred.complete(approved)
+        Notifications.cancelPrompt(graph.app, conversationId)
+    }
+
+    /** Allows every action currently waiting for approval (YOLO mode was just switched on). */
+    fun approveAllPending() {
+        approvals.keys.toList().forEach { respondApproval(it, approved = true) }
+    }
+
+    /**
+     * Shows [question] with [options] as buttons (chat, floating bubble and notification) and suspends until
+     * the user answers. Returns the chosen option, or the user's own words.
+     */
+    suspend fun askUser(conversationId: String, callId: String, question: String, options: List<String>, allowOther: Boolean): String {
+        val deferred = CompletableDeferred<String>()
+        questions[conversationId] = deferred
+        val request = QuestionRequest(callId, question, options, allowOther)
+        updateRun(conversationId) { it.copy(phase = RunPhase.WAITING_ANSWER, status = "Esperando tu respuesta", pendingQuestion = request) }
+        Notifications.question(graph, conversationId, request)
+        return try {
+            deferred.await()
+        } finally {
+            questions.remove(conversationId, deferred)
+            Notifications.cancelPrompt(graph.app, conversationId)
+            updateRun(conversationId) { it.copy(phase = RunPhase.TOOL, pendingQuestion = null) }
+        }
+    }
+
+    /** Answers the pending question of the conversation; false when none is waiting. */
+    fun answerQuestion(conversationId: String, answer: String): Boolean {
+        if (answer.isBlank()) return false
+        return questions[conversationId]?.complete(answer.trim()) == true
+    }
+
+    /** Drops everything after the last user message and runs again. */
+    fun regenerate(conversationId: String) {
+        if (isRunning(conversationId)) return
+        launchRun(conversationId) {
+            graph.conversations.update(conversationId) { c ->
+                val lastUser = c.messages.indexOfLast { it.role == Role.USER }
+                if (lastUser < 0) c else c.copy(messages = c.messages.subList(0, lastUser + 1))
+            }
+        }
+    }
+
+    /** Replaces the text of a user message, drops everything after it and runs again. */
+    fun editAndResend(conversationId: String, messageId: String, newText: String) {
+        if (isRunning(conversationId) || newText.isBlank()) return
+        launchRun(conversationId) {
+            graph.conversations.update(conversationId) { c ->
+                val idx = c.messages.indexOfFirst { it.id == messageId }
+                if (idx < 0) return@update c
+                val old = c.messages[idx]
+                val edited = old.copy(parts = old.parts.filterNot { it is Part.Text } + Part.Text(newText.trim()))
+                c.copy(messages = c.messages.subList(0, idx) + edited, contextTokens = 0)
+            }
+        }
+    }
+
+    // ---- Run lifecycle --------------------------------------------------------------------------
+
+    /** Runs [prepare] and then (when [loop]) the agent loop, tracked as a live run of the conversation. */
+    private fun launchRun(conversationId: String, loop: Boolean = true, prepare: suspend () -> Unit) {
+        synchronized(jobs) {
+            if (isRunning(conversationId)) return
+            _runs.update { it + (conversationId to LiveRun(conversationId)) }
+            val job = graph.scope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    prepare()
+                    if (loop) runLoop(conversationId)
+                } finally {
+                    _runs.update { it - conversationId }
+                    approvals.remove(conversationId)
+                    questions.remove(conversationId)
+                    Notifications.cancelPrompt(graph.app, conversationId)
+                    // Voice/follow-up messages sent while this run was busy go out now, as one message.
+                    val pending = synchronized(jobs) {
+                        jobs.remove(conversationId)
+                        _queued.value[conversationId]?.also { _queued.update { it - conversationId } }
+                    }
+                    if (pending != null) sendOrQueue(conversationId, pending.joinToString("\n\n"))
+                }
+            }
+            jobs[conversationId] = job
+            job.start()
+        }
+        AgentService.start(graph.app)
+    }
+
+    private fun updateRun(id: String, transform: (LiveRun) -> LiveRun) =
+        _runs.update { m -> m[id]?.let { m + (id to transform(it)) } ?: m }
+
+    private suspend fun runLoop(id: String) {
+        val method = graph.settings.current.authMethod
+        if (method == null || !graph.auth.state.value.isConfigured(method)) {
+            appendAssistant(id, emptyList(), error = "No hay ninguna cuenta configurada. Ve a Ajustes › Cuenta para iniciar sesión o añadir una clave de API.")
+            return
+        }
+        var step = 0
+        try {
+            while (true) {
+                val settings = graph.settings.current
+                if (step >= settings.maxSteps) {
+                    appendAssistant(id, listOf(Part.Text("He alcanzado el límite de ${settings.maxSteps} pasos para este mensaje. Dime si quieres que continúe.")))
+                    break
+                }
+                step++
+                updateRun(id) { it.copy(step = step, phase = RunPhase.THINKING, status = "Pensando…", draftText = "", draftReasoning = "", activeTool = null) }
+                graph.conversations.get(id) ?: return
+                val activeMethod = settings.authMethod ?: method
+                val model = settings.modelFor(activeMethod)
+                val tools = graph.tools.enabled(settings)
+                if (compactor.shouldCompact(id, settings, activeMethod, model)) {
+                    compactWithStatus(id, activeMethod, model, settings, ContextCompactor.Mode.AUTO)
+                }
+                fun request() = LlmRequest(
+                    model = model,
+                    system = SystemPrompt.build(graph, settings, tools),
+                    messages = ContextView.build(graph.conversations.get(id) ?: throw CancellationException("Conversación eliminada"), activeMethod),
+                    tools = tools.map { ToolSpec(it.name, it.description, it.parameters) },
+                    reasoning = graph.models.effectiveReasoning(activeMethod, model, settings.reasoning),
+                    maxOutputTokens = settings.maxOutputTokens,
+                    sessionId = id,
+                )
+                val completed = try {
+                    callModel(id, activeMethod, request())
+                } catch (e: LlmException) {
+                    // Emergency compaction, then one retry.
+                    if (!isContextOverflow(e)) throw e
+                    val changed = runCatching { compactWithStatus(id, activeMethod, model, settings, ContextCompactor.Mode.EMERGENCY) }
+                        .getOrElse { if (it is CancellationException) throw it else false }
+                    if (!changed) throw e
+                    updateRun(id) { it.copy(phase = RunPhase.THINKING, status = "Pensando…") }
+                    callModel(id, activeMethod, request())
+                }
+                appendAssistant(id, completed.parts, model = model, usage = completed.usage)
+                updateRun(id) { it.copy(draftText = "", draftReasoning = "") }
+
+                val calls = completed.parts.filterIsInstance<Part.ToolCall>()
+                if (calls.isEmpty()) break
+                val toolMessageId = UUID.randomUUID().toString()
+                val results = mutableListOf<Part.ToolResult>()
+                for (call in calls) {
+                    results += executeTool(id, call, settings)
+                    val msg = ChatMessage(toolMessageId, Role.TOOL, results.toList(), System.currentTimeMillis())
+                    graph.conversations.update(id) { c ->
+                        if (c.messages.any { it.id == toolMessageId }) c.copy(messages = c.messages.map { if (it.id == toolMessageId) msg else it })
+                        else c.copy(messages = c.messages + msg)
+                    }
+                }
+            }
+            Notifications.finished(graph, id)
+        } catch (e: CancellationException) {
+            withContext(NonCancellable) { savePartial(id, "Detenido") }
+            throw e
+        } catch (e: Exception) {
+            savePartial(id, e.message ?: e.javaClass.simpleName, always = true)
+            Notifications.finished(graph, id, failed = true)
+        }
+    }
+
+    /** Persists streamed-but-unfinished text (and the error) so nothing visible is lost. */
+    private fun savePartial(id: String, error: String, always: Boolean = false) {
+        val draft = _runs.value[id]?.draftText.orEmpty()
+        if (draft.isBlank() && !always) return
+        appendAssistant(id, if (draft.isBlank()) emptyList() else listOf(Part.Text(draft)), error = error)
+    }
+
+    private fun appendAssistant(id: String, parts: List<Part>, model: String? = null, usage: Usage? = null, error: String? = null) {
+        val msg = ChatMessage(UUID.randomUUID().toString(), Role.ASSISTANT, parts, System.currentTimeMillis(), model, error, usage)
+        graph.conversations.update(id) { c ->
+            c.copy(
+                messages = c.messages + msg,
+                usage = c.usage + (usage ?: Usage()),
+                contextTokens = usage?.inputTokens?.takeIf { it > 0 } ?: c.contextTokens,
+            )
+        }
+    }
+
+    private suspend fun compactWithStatus(id: String, method: AuthMethod, model: String, settings: AppSettings, mode: ContextCompactor.Mode): Boolean {
+        updateRun(id) { it.copy(phase = RunPhase.COMPACTING, status = "Resumiendo la conversación…", draftText = "", draftReasoning = "") }
+        return compactor.compact(id, method, model, settings, mode)
+    }
+
+    /** Compacts the conversation on demand ("Compactar ahora"). */
+    fun compactNow(conversationId: String) {
+        launchRun(conversationId, loop = false) {
+            val settings = graph.settings.current
+            val method = settings.authMethod ?: return@launchRun
+            try {
+                compactWithStatus(conversationId, method, settings.modelFor(method), settings, ContextCompactor.Mode.MANUAL)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                appendAssistant(conversationId, emptyList(), error = "No se pudo resumir la conversación: ${e.message}")
+            }
+        }
+    }
+
+    private suspend fun callModel(id: String, method: AuthMethod, request: LlmRequest): LlmEvent.Completed {
+        var attempt = 0
+        var forceRefresh = false
+        while (true) {
+            val provider = graph.providers.create(method, forceRefresh)
+            val draft = StringBuilder()
+            val reasoning = StringBuilder()
+            var lastPush = 0L
+            fun push(force: Boolean = false) {
+                val now = SystemClock.uptimeMillis()
+                if (!force && now - lastPush < 60) return
+                lastPush = now
+                val text = draft.toString()
+                val thoughts = reasoning.toString()
+                updateRun(id) {
+                    it.copy(
+                        draftText = text,
+                        draftReasoning = thoughts,
+                        phase = if (text.isEmpty()) RunPhase.THINKING else RunPhase.WRITING,
+                        status = if (text.isEmpty()) "Razonando…" else "Escribiendo…",
+                    )
+                }
+            }
+            try {
+                var result: LlmEvent.Completed? = null
+                provider.stream(request).collect { ev ->
+                    when (ev) {
+                        is LlmEvent.TextDelta -> { draft.append(ev.text); push() }
+                        is LlmEvent.ReasoningDelta -> { reasoning.append(ev.text); push() }
+                        is LlmEvent.Completed -> result = ev
+                    }
+                }
+                push(force = true)
+                return result ?: throw LlmException("La respuesta terminó antes de completarse", retryable = true)
+            } catch (e: LlmException) {
+                if (e.unauthorized && !forceRefresh && method.subscription) {
+                    forceRefresh = true
+                    continue
+                }
+                if (e.retryable && attempt < MAX_RETRIES && draft.isEmpty()) {
+                    attempt++
+                    val wait = (e.retryAfterMs ?: (2000L shl attempt)).coerceAtMost(30_000)
+                    updateRun(id) { it.copy(status = "Reintentando ($attempt/$MAX_RETRIES)… ${e.message?.take(60).orEmpty()}") }
+                    delay(wait)
+                    continue
+                }
+                throw e
+            }
+        }
+    }
+
+    private suspend fun executeTool(id: String, call: Part.ToolCall, settings: AppSettings): Part.ToolResult {
+        val tool: AgentTool? = graph.tools.byName(call.name)
+        if (tool == null || !settings.isToolEnabled(call.name)) {
+            return Part.ToolResult(call.id, call.name, "Tool '${call.name}' is not available (unknown or disabled by the user).", isError = true, status = ToolStatus.ERROR)
+        }
+        val args: JsonObject = runCatching { AppJson.parseToJsonElement(call.arguments.ifBlank { "{}" }).jsonObject }.getOrElse {
+            return Part.ToolResult(call.id, call.name, "Arguments are not a valid JSON object: ${call.arguments.take(200)}", isError = true, status = ToolStatus.ERROR)
+        }
+        val summary = runCatching { tool.summarize(args) }.getOrDefault(tool.title)
+
+        if (tool.risk == ToolRisk.SENSITIVE && !settings.yoloMode && settings.confirmSensitive && tool.name !in graph.settings.current.alwaysAllowedTools) {
+            val approved = requestApproval(id, call, tool, summary)
+            if (!approved) {
+                return Part.ToolResult(call.id, call.name, "The user did not allow this action.", status = ToolStatus.DENIED)
+            }
+        }
+
+        updateRun(id) { it.copy(phase = RunPhase.TOOL, status = summary, activeTool = tool.name) }
+        val started = SystemClock.uptimeMillis()
+        fun elapsed() = SystemClock.uptimeMillis() - started
+        return try {
+            // Questions wait for the user as long as needed; other tools get a time limit.
+            val context = ToolContext(graph.app, graph, id, settings, call.id)
+            val out = if (tool.waitsForUser) tool.run(args, context) else withTimeout(TOOL_TIMEOUT_MS) { tool.run(args, context) }
+            Part.ToolResult(
+                call.id, call.name, out.text, out.images.map { it.absolutePath }, out.isError,
+                if (out.isError) ToolStatus.ERROR else ToolStatus.DONE, elapsed(),
+            )
+        } catch (e: TimeoutCancellationException) {
+            Part.ToolResult(call.id, call.name, "Timed out after ${TOOL_TIMEOUT_MS / 1000} s.", isError = true, status = ToolStatus.ERROR, durationMs = elapsed())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ToolException) {
+            Part.ToolResult(call.id, call.name, e.message.orEmpty(), isError = true, status = ToolStatus.ERROR, durationMs = elapsed())
+        } catch (e: SecurityException) {
+            Part.ToolResult(call.id, call.name, "Permission denied: ${e.message}. The user can grant it in Agentr › Ajustes › Permisos.", isError = true, status = ToolStatus.ERROR, durationMs = elapsed())
+        } catch (e: Exception) {
+            Part.ToolResult(call.id, call.name, "${e.javaClass.simpleName}: ${e.message}", isError = true, status = ToolStatus.ERROR, durationMs = elapsed())
+        } finally {
+            updateRun(id) { it.copy(activeTool = null) }
+        }
+    }
+
+    private suspend fun requestApproval(id: String, call: Part.ToolCall, tool: AgentTool, summary: String): Boolean {
+        val deferred = CompletableDeferred<Boolean>()
+        approvals[id] = tool.name to deferred
+        val request = ApprovalRequest(call.id, tool.name, tool.title, summary, call.arguments)
+        updateRun(id) { it.copy(phase = RunPhase.WAITING_APPROVAL, status = "Esperando tu confirmación", pendingApproval = request) }
+        Notifications.approval(graph, id, request)
+        return try {
+            deferred.await()
+        } finally {
+            approvals.remove(id)
+            updateRun(id) { it.copy(pendingApproval = null) }
+        }
+    }
+
+    companion object {
+        private val CONTEXT_ERROR = Regex(
+            "context[ _-]?(length|window)|maximum context|too long|token limit|too many tokens|context_length_exceeded|exceeds? the context|input is too large",
+            RegexOption.IGNORE_CASE,
+        )
+
+        /** The API rejected the request because the prompt does not fit the model's context. */
+        fun isContextOverflow(e: LlmException): Boolean =
+            (e.status == null || e.status == 400 || e.status == 413) && CONTEXT_ERROR.containsMatchIn(e.message.orEmpty())
+
+        const val DEFAULT_TITLE = "Nueva conversación"
+        private const val MAX_RETRIES = 3
+        private const val TOOL_TIMEOUT_MS = 180_000L
+
+        fun autoTitle(text: String, hasImages: Boolean): String {
+            val line = text.trim().lineSequence().firstOrNull()?.trim().orEmpty()
+            if (line.isEmpty()) return if (hasImages) "Imagen" else DEFAULT_TITLE
+            if (line.length <= 48) return line.replaceFirstChar { it.uppercase() }
+            val cut = line.take(48).substringBeforeLast(' ').ifBlank { line.take(48) }
+            return cut.replaceFirstChar { it.uppercase() } + "…"
+        }
+    }
+}

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="brand_indigo_dark">#FF2A1C93</color>
+    <color name="brand_indigo">#FF4B36D6</color>
+    <color name="brand_violet">#FF7A5CFF</color>
+    <color name="brand_lavender">#FFD9D0FF</color>
+    <color name="splash_background">#FF3524B4</color>
+    <color name="icon_glyph">#FFFFFFFF</color>
+</resources>

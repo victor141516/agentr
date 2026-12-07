@@ -1,0 +1,247 @@
+package com.agentr.ui.chat
+
+import android.net.Uri
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.draw.scale
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.agentr.voice.CloudDictation
+
+@Composable
+fun Composer(
+    value: TextFieldValue,
+    onValueChange: (TextFieldValue) -> Unit,
+    attachments: List<Uri>,
+    running: Boolean,
+    canSend: Boolean,
+    sendWithEnter: Boolean,
+    onAttach: () -> Unit,
+    onRemoveAttachment: (Uri) -> Unit,
+    onOpenAttachment: (Uri) -> Unit,
+    onVoice: () -> Unit,
+    /** Cloud dictation in progress: its transcript streams into [value]. */
+    dictation: CloudDictation?,
+    onFinishDictation: () -> Unit,
+    onCancelDictation: () -> Unit,
+    onSend: () -> Unit,
+    onStop: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(28.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Column(Modifier.animateContentSize()) {
+            AnimatedVisibility(attachments.isNotEmpty()) {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp),
+                ) {
+                    items(attachments, key = { it.toString() }) { uri ->
+                        AttachmentPreview(uri, onRemove = { onRemoveAttachment(uri) }, onOpen = { onOpenAttachment(uri) })
+                    }
+                }
+            }
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                modifier = Modifier.padding(4.dp),
+            ) {
+                if (dictation != null) {
+                    IconButton(onClick = onCancelDictation) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Cancelar dictado")
+                    }
+                } else {
+                    IconButton(onClick = onAttach, enabled = !running) {
+                        Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = "Adjuntar imágenes")
+                    }
+                }
+                Box(
+                    contentAlignment = Alignment.CenterStart,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .padding(horizontal = 4.dp, vertical = 12.dp),
+                ) {
+                    val phase = dictation?.phase?.collectAsStateWithLifecycle()?.value
+                    if (value.text.isEmpty()) {
+                        Text(
+                            text = when {
+                                phase == CloudDictation.Phase.CONNECTING -> "Conectando…"
+                                phase == CloudDictation.Phase.LISTENING -> "Te escucho…"
+                                phase == CloudDictation.Phase.TRANSCRIBING -> "Transcribiendo…"
+                                running -> "El agente está trabajando…"
+                                else -> "Pide algo a Agentr…"
+                            },
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    BasicTextField(
+                        value = value,
+                        onValueChange = onValueChange,
+                        readOnly = dictation != null,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        maxLines = 6,
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Sentences,
+                            imeAction = if (sendWithEnter) ImeAction.Send else ImeAction.Default,
+                        ),
+                        keyboardActions = KeyboardActions(onSend = { if (canSend && !running) onSend() }),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics { contentDescription = "Mensaje" }
+                            .onPreviewKeyEvent { event ->
+                                if (sendWithEnter && event.key == Key.Enter && !event.isShiftPressed) {
+                                    if (event.type == KeyEventType.KeyDown && canSend && !running) onSend()
+                                    true
+                                } else false
+                            },
+                    )
+                }
+                AnimatedVisibility(dictation != null || (value.text.isEmpty() && !running)) {
+                    if (dictation != null) {
+                        DictationButton(dictation, onFinishDictation)
+                    } else {
+                        IconButton(onClick = onVoice) {
+                            Icon(Icons.Rounded.Mic, contentDescription = "Dictar por voz")
+                        }
+                    }
+                }
+                FilledIconButton(
+                    onClick = if (running) onStop else onSend,
+                    enabled = running || canSend,
+                    colors = if (running) {
+                        IconButtonDefaults.filledIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                    } else IconButtonDefaults.filledIconButtonColors(),
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    AnimatedContent(running, transitionSpec = { scaleIn() togetherWith scaleOut() }, label = "sendStop") { isRunning ->
+                        if (isRunning) Icon(Icons.Rounded.Stop, contentDescription = "Detener")
+                        else Icon(Icons.Rounded.ArrowUpward, contentDescription = "Enviar")
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Stop button pulsing with the microphone level: ends the dictation and leaves the text in the composer. */
+@Composable
+private fun DictationButton(dictation: CloudDictation, onFinish: () -> Unit) {
+    val phase by dictation.phase.collectAsStateWithLifecycle()
+    val level by dictation.level.collectAsStateWithLifecycle()
+    val scale by animateFloatAsState(1f + level * 0.3f, label = "dictation level")
+    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(48.dp)) {
+        if (phase == CloudDictation.Phase.LISTENING) {
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .scale(scale)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+            )
+            IconButton(onClick = onFinish) {
+                Icon(Icons.Rounded.Stop, contentDescription = "Detener dictado", tint = MaterialTheme.colorScheme.primary)
+            }
+        } else {
+            CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
+        }
+    }
+}
+
+@Composable
+private fun AttachmentPreview(uri: Uri, onRemove: () -> Unit, onOpen: () -> Unit) {
+    Box(Modifier.size(72.dp)) {
+        AsyncImage(
+            model = uri,
+            contentDescription = "Imagen adjunta",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(64.dp)
+                .align(Alignment.BottomStart)
+                .clip(MaterialTheme.shapes.medium)
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                .clickable(onClick = onOpen),
+        )
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.85f))
+                .clickable(onClickLabel = "Quitar imagen", onClick = onRemove),
+        ) {
+            Icon(
+                Icons.Rounded.Close,
+                contentDescription = "Quitar imagen",
+                tint = MaterialTheme.colorScheme.inverseOnSurface,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+    }
+}

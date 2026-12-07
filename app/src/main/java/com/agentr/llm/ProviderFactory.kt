@@ -1,0 +1,26 @@
+package com.agentr.llm
+
+import com.agentr.AppGraph
+import com.agentr.core.settings.AuthMethod
+
+class ProviderFactory(private val graph: AppGraph) {
+
+    /**
+     * Provider for [method]. [forceRefresh] makes the first request refresh OAuth tokens
+     * (used after a 401).
+     */
+    fun create(method: AuthMethod, forceRefresh: Boolean = false): LlmProvider {
+        val ep = Endpoints(graph.settings.current)
+        val auth = graph.auth
+        var refresh = forceRefresh
+        val headers: suspend (LlmRequest) -> Map<String, String> = { r ->
+            auth.headers(method, r.sessionId, refresh).also { refresh = false }
+        }
+        return when (method) {
+            AuthMethod.CODEX_OAUTH -> OpenAiProvider(graph.http, "${ep.codexApi}/responses", codex = true, headers, auth::onCodexResponse)
+            AuthMethod.OPENAI_API_KEY -> OpenAiProvider(graph.http, "${ep.openAiApi}/responses", codex = false, headers)
+            AuthMethod.CLAUDE_OAUTH -> AnthropicProvider(graph.http, ep.anthropicApi, oauth = true, headers, graph.claudeCode)
+            AuthMethod.ANTHROPIC_API_KEY -> AnthropicProvider(graph.http, ep.anthropicApi, oauth = false, headers)
+        }
+    }
+}

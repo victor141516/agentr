@@ -1,0 +1,231 @@
+package com.agentr.ui.chat
+
+import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.agentr.AppGraph
+import com.agentr.agent.LiveRun
+import com.agentr.core.model.Conversation
+import com.agentr.core.settings.AuthMethod
+import com.agentr.core.settings.ReasoningLevel
+import com.agentr.llm.ModelInfo
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
+import com.agentr.core.settings.VoiceEngine
+import com.agentr.voice.CloudDictation
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+
+/** Text and images to prefill in a chat's composer (share intents, example prompts). */
+data class ChatDraft(val text: String, val images: List<Uri> = emptyList())
+
+/** Hand-off of drafts from navigation to the chat screen, consumed once by its ViewModel. */
+object ChatDrafts {
+    private val drafts = ConcurrentHashMap<String, ChatDraft>()
+
+    fun put(conversationId: String, draft: ChatDraft) {
+        drafts[conversationId] = draft
+    }
+
+    fun take(conversationId: String): ChatDraft? = drafts.remove(conversationId)
+}
+
+class ChatViewModel(private val graph: AppGraph, val conversationId: String) : ViewModel() {
+
+    val conversation: StateFlow<Conversation?> = graph.conversations.observe(conversationId)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, graph.conversations.get(conversationId))
+
+    val items: StateFlow<List<ChatItem>> = conversation
+        .map { it?.messages.orEmpty() }
+        .distinctUntilChanged()
+        .map(::buildChatItems)
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, buildChatItems(conversation.value?.messages.orEmpty()))
+
+    val run: StateFlow<LiveRun?> = graph.agent.runs
+        .map { it[conversationId] }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, graph.agent.runs.value[conversationId])
+
+    var input by mutableStateOf(TextFieldValue(""))
+    val attachments = mutableStateListOf<Uri>()
+
+    init {
+        ChatDrafts.take(conversationId)?.let { draft ->
+            input = TextFieldValue(draft.text, TextRange(draft.text.length))
+            attachments += draft.images
+        }
+    }
+
+    val canSend: Boolean
+        get() = if (dictation != null) !sendAfterDictation else input.text.isNotBlank() || attachments.isNotEmpty()
+
+    /**
+     * Sends the composer contents. Returns false when there is nothing to send or a turn is already running.
+     * During a dictation it stops listening and sends as soon as the last words are transcribed.
+     */
+    fun sendComposer(): Boolean {
+        if (dictation != null) {
+            sendAfterDictation = true
+            dictation?.stop()
+            return false
+        }
+        if (!canSend || run.value != null) return false
+        graph.agent.send(conversationId, input.text.trim(), attachments.toList())
+        input = TextFieldValue("")
+        attachments.clear()
+        return true
+    }
+
+    fun sendText(text: String): Boolean {
+        if (text.isBlank() || run.value != null) return false
+        graph.agent.send(conversationId, text.trim())
+        return true
+    }
+
+    fun appendDictation(text: String) {
+        val joined = joinDictation(input.text, text)
+        input = TextFieldValue(joined, TextRange(joined.length))
+    }
+
+    private fun joinDictation(current: String, text: String) = when {
+        current.isBlank() -> text
+        text.isBlank() || current.endsWith(' ') || current.endsWith('\n') -> current + text
+        else -> "$current $text"
+    }
+
+    // ---- Live dictation with a cloud engine (Claude / Codex): the text streams into the composer ----
+
+    /** The capture in progress, or null. */
+    var dictation by mutableStateOf<CloudDictation?>(null)
+        private set
+
+    /** Message for the user when a dictation fails; the screen shows it once and clears it. */
+    var dictationError by mutableStateOf<String?>(null)
+
+    private var dictationJob: Job? = null
+    /** Composer text before the dictation started; the live transcript is shown after it. */
+    private var dictationBase = ""
+    /** "Enviar" was pressed while dictating: send once the transcript is final. */
+    private var sendAfterDictation by mutableStateOf(false)
+
+    fun startDictation(engine: VoiceEngine) {
+        if (dictation != null) return
+        val capture = CloudDictation(graph, engine)
+        dictation = capture
+        dictationBase = input.text
+        sendAfterDictation = false
+        dictationJob = viewModelScope.launch {
+            val live = launch { capture.partial.collect(::showDictation) }
+            try {
+                val text = capture.run()
+                live.cancel()
+                showDictation(text)
+                if (text.isBlank()) dictationError = "No he oído nada."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Keep whatever was already transcribed.
+                dictationError = e.message ?: "No se pudo transcribir el audio."
+            } finally {
+                live.cancel()
+                dictation = null
+            }
+            if (sendAfterDictation) {
+                sendAfterDictation = false
+                sendComposer()
+            }
+        }
+    }
+
+    private fun showDictation(text: String) {
+        val joined = joinDictation(dictationBase, text)
+        input = TextFieldValue(joined, TextRange(joined.length))
+    }
+
+    /** Stops listening; what was said is transcribed and stays in the composer. */
+    fun finishDictation() {
+        dictation?.stop()
+    }
+
+    /** Discards the dictation and restores the composer. */
+    fun cancelDictation() {
+        if (dictation == null) return
+        dictationJob?.cancel()
+        dictation = null
+        input = TextFieldValue(dictationBase, TextRange(dictationBase.length))
+    }
+
+    fun addAttachments(uris: List<Uri>) {
+        uris.filterNot { it in attachments }.let { attachments += it }
+    }
+
+    fun removeAttachment(uri: Uri) {
+        attachments.remove(uri)
+    }
+
+    fun stop() = graph.agent.stop(conversationId)
+
+    fun regenerate() {
+        if (run.value == null) graph.agent.regenerate(conversationId)
+    }
+
+    fun editAndResend(messageId: String, text: String) {
+        if (run.value == null) graph.agent.editAndResend(conversationId, messageId, text)
+    }
+
+    fun respondApproval(approved: Boolean, alwaysAllow: Boolean = false) =
+        graph.agent.respondApproval(conversationId, approved, alwaysAllow)
+
+    fun answerQuestion(answer: String) {
+        graph.agent.answerQuestion(conversationId, answer)
+    }
+
+    fun rename(title: String) {
+        graph.conversations.rename(conversationId, title)
+    }
+
+    fun delete() {
+        if (run.value != null) graph.agent.stop(conversationId)
+        graph.conversations.delete(conversationId)
+    }
+
+    fun selectModel(method: AuthMethod, model: ModelInfo) {
+        viewModelScope.launch {
+            graph.settings.update { s ->
+                val reasoning = when {
+                    model.reasoningLevels.isEmpty() || s.reasoning in model.reasoningLevels -> s.reasoning
+                    else -> model.defaultReasoning ?: s.reasoning
+                }
+                s.copy(models = s.models + (method to model.id), reasoning = reasoning)
+            }
+        }
+    }
+
+    fun selectReasoning(level: ReasoningLevel) {
+        viewModelScope.launch { graph.settings.update { it.copy(reasoning = level) } }
+    }
+
+    suspend fun refreshModels(method: AuthMethod): Result<List<ModelInfo>> = graph.models.refresh(method)
+
+    /** Conversations opened and left without a single message are discarded. */
+    override fun onCleared() {
+        val c = graph.conversations.get(conversationId)
+        if (c != null && c.messages.isEmpty() && graph.agent.runs.value[conversationId] == null) {
+            graph.conversations.delete(conversationId)
+        }
+    }
+}

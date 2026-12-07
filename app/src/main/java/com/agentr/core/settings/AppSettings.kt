@@ -1,0 +1,102 @@
+package com.agentr.core.settings
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+enum class Provider { OPENAI, ANTHROPIC }
+
+@Serializable
+enum class AuthMethod(val provider: Provider, val label: String, val subscription: Boolean) {
+    CODEX_OAUTH(Provider.OPENAI, "Cuenta de ChatGPT (Codex)", true),
+    OPENAI_API_KEY(Provider.OPENAI, "Clave de API de OpenAI", false),
+    CLAUDE_OAUTH(Provider.ANTHROPIC, "Cuenta de Claude (Claude Code)", true),
+    ANTHROPIC_API_KEY(Provider.ANTHROPIC, "Clave de API de Anthropic", false),
+}
+
+@Serializable
+enum class ReasoningLevel(val label: String) {
+    OFF("Desactivado"),
+    MINIMAL("Mínimo"),
+    LOW("Bajo"),
+    MEDIUM("Medio"),
+    HIGH("Alto"),
+    XHIGH("Máximo"),
+}
+
+@Serializable
+enum class ThemeMode { SYSTEM, LIGHT, DARK }
+
+/** Which mechanism screen tools prefer for reading and driving the UI. */
+@Serializable
+enum class ControlMode(val label: String) {
+    AUTO("Automático"),
+    ACCESSIBILITY("Accesibilidad"),
+    SHIZUKU("Shizuku / ADB"),
+}
+
+/** Who turns dictated speech into text. The cloud engines reuse the signed-in subscription. */
+@Serializable
+enum class VoiceEngine(val label: String) {
+    SYSTEM("Android"),
+    CLAUDE("Claude"),
+    CODEX("ChatGPT (Codex)"),
+}
+
+@Serializable
+data class AppSettings(
+    val authMethod: AuthMethod? = null,
+    /** Model id per auth method; the effective one is [modelFor]. */
+    val models: Map<AuthMethod, String> = emptyMap(),
+    val reasoning: ReasoningLevel = ReasoningLevel.MEDIUM,
+    /** Tool names the user switched off. */
+    val disabledTools: Set<String> = emptySet(),
+    /** Ask before running tools marked sensitive (calls, SMS, deletes, shell…). */
+    val confirmSensitive: Boolean = true,
+    /** Sensitive tools the user allowed permanently. */
+    val alwaysAllowedTools: Set<String> = emptySet(),
+    /** YOLO mode: never ask for approval, whatever the tool (overrides [confirmSensitive] and the prompt's "ask first" rules). */
+    val yoloMode: Boolean = false,
+    /** Maximum model round-trips per user message. */
+    val maxSteps: Int = 50,
+    val maxOutputTokens: Int = 16000,
+    /** Compact the context automatically when it grows past [compactThresholdPercent] of the model's window. */
+    val autoCompact: Boolean = true,
+    val compactThresholdPercent: Int = 75,
+    val customInstructions: String = "",
+    val userName: String = "",
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val dynamicColor: Boolean = true,
+    val pureBlack: Boolean = false,
+    val showReasoning: Boolean = true,
+    val expandToolCalls: Boolean = false,
+    /** Attach screenshots to the model (vision). When off, screen tools return text only. */
+    val visionEnabled: Boolean = true,
+    /** Draw numbered element boxes on screenshots (set-of-marks). */
+    val annotateScreenshots: Boolean = true,
+    val controlMode: ControlMode = ControlMode.AUTO,
+    /** Floating status pill over other apps while the agent works. */
+    val overlayEnabled: Boolean = true,
+    val haptics: Boolean = true,
+    val autoTitle: Boolean = true,
+    val memoryEnabled: Boolean = true,
+    /** Speech-to-text used for dictation (chat microphone and the floating bubble). */
+    val voiceEngine: VoiceEngine = VoiceEngine.SYSTEM,
+    /** Base URL overrides (empty = official endpoint). Used for proxies and the mock server. */
+    val openaiBaseUrl: String = "",
+    val anthropicBaseUrl: String = "",
+    /** Developer: route every endpoint (APIs + OAuth) to this server, e.g. http://10.0.2.2:8787 */
+    val mockServerUrl: String = "",
+    val onboardingDone: Boolean = false,
+    val sendWithEnter: Boolean = false,
+) {
+    fun modelFor(method: AuthMethod): String = models[method] ?: DefaultModels.default(method)
+    val model: String get() = authMethod?.let(::modelFor) ?: ""
+    fun isToolEnabled(name: String) = name !in disabledTools
+}
+
+object DefaultModels {
+    fun default(method: AuthMethod): String = when (method.provider) {
+        Provider.OPENAI -> "gpt-5.2"
+        Provider.ANTHROPIC -> "claude-sonnet-4-5"
+    }
+}

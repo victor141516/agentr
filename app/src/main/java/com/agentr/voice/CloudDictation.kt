@@ -1,0 +1,408 @@
+package com.agentr.voice
+
+import android.annotation.SuppressLint
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import com.agentr.AppGraph
+import com.agentr.core.AppJson
+import com.agentr.core.settings.AuthMethod
+import com.agentr.core.settings.VoiceEngine
+import com.agentr.llm.Endpoints
+import com.agentr.llm.LlmException
+import com.agentr.llm.await
+import com.agentr.llm.httpError
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString.Companion.toByteString
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+import kotlin.math.log10
+import kotlin.math.sqrt
+
+/** A dictation failure with a message ready for the user. */
+class DictationException(message: String) : Exception(message)
+
+/**
+ * Dictation through the signed-in subscription: Claude Code's live `voice_stream` WebSocket, or the
+ * ChatGPT transcription endpoint Codex uses (each phrase uploaded as soon as the user pauses).
+ *
+ * Records 16 kHz mono PCM until [stop] (pauses do not end it) or a safety time limit. One instance per capture.
+ */
+class CloudDictation(private val graph: AppGraph, private val engine: VoiceEngine) {
+
+    enum class Phase { CONNECTING, LISTENING, TRANSCRIBING }
+
+    private val _phase = MutableStateFlow(Phase.CONNECTING)
+    private val _partial = MutableStateFlow("")
+    private val _level = MutableStateFlow(0f)
+    val phase: StateFlow<Phase> = _phase
+    /** Transcript so far: word by word with Claude, phrase by phrase with Codex. */
+    val partial: StateFlow<String> = _partial
+    /** Microphone level, 0..1. */
+    val level: StateFlow<Float> = _level
+
+    @Volatile private var stopRequested = false
+
+    /** Ends the recording now and transcribes what was said. Pauses never end it on their own. */
+    fun stop() {
+        stopRequested = true
+    }
+
+    /** Records and transcribes; returns the text (blank when nothing was understood). Cancel to abort. */
+    suspend fun run(): String = when (engine) {
+        VoiceEngine.CLAUDE -> runClaude()
+        VoiceEngine.CODEX -> runCodex()
+        VoiceEngine.SYSTEM -> error("The system recognizer is not a cloud engine")
+    }
+
+    private val endpoints get() = Endpoints(graph.settings.current)
+    private val language: String get() = Locale.getDefault().language.ifBlank { "es" }
+
+    // ---- Microphone ----------------------------------------------------------------------------
+
+    /**
+     * Captures audio until [stop] (or [MAX_RECORDING_MS]), calling [onChunk] for every ~100 ms of PCM with
+     * whether it sounds like speech. Pauses do not end the capture.
+     */
+    @SuppressLint("MissingPermission") // Callers check RECORD_AUDIO before starting.
+    private suspend fun capture(onChunk: suspend (ByteArray, Boolean) -> Unit) =
+        withContext(Dispatchers.IO) {
+            val minBuffer = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+            val record = AudioRecord(
+                MediaRecorder.AudioSource.VOICE_RECOGNITION, SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuffer, CHUNK_BYTES * 4),
+            )
+            if (record.state != AudioRecord.STATE_INITIALIZED) {
+                record.release()
+                throw DictationException("No se pudo abrir el micrófono.")
+            }
+            try {
+                record.startRecording()
+                _phase.value = Phase.LISTENING
+                val buffer = ByteArray(CHUNK_BYTES)
+                var elapsedMs = 0L
+                while (isActive && !stopRequested && elapsedMs < MAX_RECORDING_MS) {
+                    val n = record.read(buffer, 0, buffer.size)
+                    if (n < 0) throw DictationException("Error del micrófono ($n).")
+                    if (n == 0) continue
+                    val chunk = buffer.copyOf(n)
+                    val db = dbfs(chunk)
+                    _level.value = ((db + 50f) / 40f).coerceIn(0f, 1f)
+                    elapsedMs += n * 1000L / BYTES_PER_SECOND
+                    onChunk(chunk, db > SPEECH_DBFS)
+                }
+            } finally {
+                runCatching { record.stop() }
+                record.release()
+                _level.value = 0f
+            }
+        }
+
+    private fun dbfs(pcm: ByteArray): Float {
+        val samples = ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+        var sum = 0.0
+        val count = samples.remaining()
+        if (count == 0) return -90f
+        while (samples.hasRemaining()) {
+            val s = samples.get() / 32768.0
+            sum += s * s
+        }
+        val rms = sqrt(sum / count)
+        return if (rms <= 1e-6) -90f else (20 * log10(rms)).toFloat()
+    }
+
+    // ---- Codex: upload each phrase as soon as the speaker pauses ---------------------------------------
+
+    /**
+     * The endpoint only transcribes whole files, so the recording is cut at short pauses and every phrase is
+     * uploaded while the user keeps talking; the text grows phrase by phrase.
+     */
+    private suspend fun runCodex(): String = coroutineScope {
+        graph.auth.headers(AuthMethod.CODEX_OAUTH) // Fails fast when not signed in.
+        val phrases = Channel<ByteArray>(Channel.UNLIMITED)
+        val texts = mutableListOf<String>()
+        val uploader = launch {
+            for (pcm in phrases) {
+                val text = transcribeCodex(wav(pcm), forceRefresh = false)
+                if (text.isNotBlank()) {
+                    texts += text
+                    _partial.value = texts.joinToString(" ")
+                }
+            }
+        }
+        val phrase = ByteArrayOutputStream()
+        var phraseHasSpeech = false
+        var sentAny = false
+        var quietMs = 0L
+        capture { chunk, speech ->
+            phrase.write(chunk)
+            if (speech) {
+                phraseHasSpeech = true
+                quietMs = 0
+            } else {
+                quietMs += chunk.size * 1000L / BYTES_PER_SECOND
+            }
+            val phraseMs = phrase.size() * 1000L / BYTES_PER_SECOND
+            when {
+                phraseHasSpeech && quietMs >= PHRASE_PAUSE_MS && phraseMs >= MIN_PHRASE_MS -> {
+                    phrases.send(phrase.toByteArray())
+                    phrase.reset()
+                    phraseHasSpeech = false
+                    sentAny = true
+                }
+                // Drop leading silence, keeping a little in case speech is just starting.
+                !phraseHasSpeech && phraseMs >= MAX_LEADING_SILENCE_MS -> {
+                    val bytes = phrase.toByteArray()
+                    val keep = bytes.copyOfRange(bytes.size - LEAD_IN_BYTES, bytes.size)
+                    phrase.reset()
+                    phrase.write(keep)
+                }
+            }
+        }
+        // The tail cut by "stop"; quiet audio too when nothing was sent yet (in case the level check missed it).
+        if (phrase.size() > 0 && (phraseHasSpeech || !sentAny)) phrases.send(phrase.toByteArray())
+        phrases.close()
+        _phase.value = Phase.TRANSCRIBING
+        uploader.join()
+        texts.joinToString(" ")
+    }
+
+    private suspend fun transcribeCodex(wav: ByteArray, forceRefresh: Boolean): String {
+        val auth = graph.auth.headers(AuthMethod.CODEX_OAUTH, forceRefresh = forceRefresh)
+        val body = MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .addFormDataPart("file", "dictation.wav", wav.toRequestBody("audio/wav".toMediaType()))
+            .build()
+        val request = Request.Builder().url(endpoints.codexTranscribe).post(body).apply {
+            auth.forEach { (k, v) -> if (k in CODEX_HEADERS) header(k, v) }
+        }.build()
+        val (code, text, response) = graph.http.await(request).use { Triple(it.code, it.body.string(), it) }
+        if (code == 401 && !forceRefresh) return transcribeCodex(wav, forceRefresh = true)
+        if (code !in 200..299) throw failure("ChatGPT", httpError(response, text))
+        val json = runCatching { AppJson.parseToJsonElement(text).jsonObject }.getOrNull()
+        return (json?.get("text") as? JsonPrimitive)?.contentOrNull?.trim()
+            ?: throw DictationException("Respuesta inesperada del servicio de transcripción de ChatGPT.")
+    }
+
+    private fun wav(pcm: ByteArray): ByteArray {
+        val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
+            put("RIFF".toByteArray()); putInt(36 + pcm.size); put("WAVE".toByteArray())
+            put("fmt ".toByteArray()); putInt(16); putShort(1); putShort(1)
+            putInt(SAMPLE_RATE); putInt(SAMPLE_RATE * 2); putShort(2); putShort(16)
+            put("data".toByteArray()); putInt(pcm.size)
+        }
+        return header.array() + pcm
+    }
+
+    // ---- Claude: live WebSocket ---------------------------------------------------------------------
+
+    private sealed interface WsEvent {
+        data object Open : WsEvent
+        data class Message(val text: String) : WsEvent
+        data class Failed(val error: Throwable, val response: Response?) : WsEvent
+        data object Closed : WsEvent
+    }
+
+    private class Socket(val ws: WebSocket, val events: Channel<WsEvent>, val conversationEngine: Boolean)
+
+    private suspend fun openClaude(forceRefresh: Boolean, conversationEngine: Boolean = true): Socket {
+        val auth = graph.auth.headers(AuthMethod.CLAUDE_OAUTH, forceRefresh = forceRefresh)
+        // The conversation engine (Deepgram Nova 3, as Claude Code uses) streams interim text while the user
+        // speaks; the classic stream only sends each phrase once it ends.
+        val engineParams = if (conversationEngine) "&use_conversation_engine=true&stt_provider=deepgram-nova3" else ""
+        val url = endpoints.claudeVoiceStream + "?encoding=linear16&sample_rate=$SAMPLE_RATE&channels=1" +
+            "&endpointing_ms=300&utterance_end_ms=1000&language=$language$engineParams"
+        val request = Request.Builder().url(url).apply {
+            auth.forEach { (k, v) -> if (k in CLAUDE_HEADERS) header(k, v) }
+        }.build()
+        val events = Channel<WsEvent>(Channel.UNLIMITED)
+        val client = graph.http.newBuilder().readTimeout(0, TimeUnit.MILLISECONDS).build()
+        val ws = client.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) { events.trySend(WsEvent.Open) }
+            override fun onMessage(webSocket: WebSocket, text: String) { events.trySend(WsEvent.Message(text)) }
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                webSocket.close(1000, null)
+                events.trySend(WsEvent.Closed)
+            }
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { events.trySend(WsEvent.Closed) }
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                events.trySend(WsEvent.Failed(t, response))
+            }
+        })
+        val first = withTimeoutOrNull(CONNECT_TIMEOUT_MS) { events.receive() }
+        when (first) {
+            WsEvent.Open -> return Socket(ws, events, conversationEngine)
+            is WsEvent.Failed -> {
+                val status = first.response?.code
+                val body = runCatching { first.response?.body?.string() }.getOrNull().orEmpty()
+                first.response?.close()
+                if (status == 401 && !forceRefresh) return openClaude(forceRefresh = true, conversationEngine)
+                // An older server without the conversation engine: fall back to the classic stream.
+                if (conversationEngine && status != null && status in 400..499 && status != 401 && status != 403) {
+                    return openClaude(forceRefresh, conversationEngine = false)
+                }
+                throw if (first.response != null) failure("Claude", httpError(first.response, body))
+                else DictationException("No se pudo conectar con el dictado de Claude: ${first.error.message ?: first.error.javaClass.simpleName}")
+            }
+            else -> {
+                ws.cancel()
+                throw DictationException("El dictado de Claude no respondió a tiempo.")
+            }
+        }
+    }
+
+    /**
+     * Joins the server's transcript messages. With the conversation engine every TranscriptText is the
+     * whole (revisable) text of the open segment, so the newest one replaces the previous; an endpoint
+     * closes the segment. The classic stream may instead start a new segment without an endpoint, which
+     * shows up as a text that does not continue the previous one.
+     */
+    private class Transcript(private val cumulative: Boolean) {
+        private val done = mutableListOf<String>()
+        private var current = ""
+
+        fun interim(text: String) {
+            if (text.isBlank()) return
+            val prev = current.trimStart()
+            val next = text.trimStart()
+            if (!cumulative && prev.isNotEmpty() && !next.startsWith(prev) && !prev.startsWith(next)) endpoint()
+            current = text
+        }
+
+        fun endpoint() {
+            if (current.isNotBlank()) done += current.trim()
+            current = ""
+        }
+
+        val text: String get() = (done + current.trim()).filter { it.isNotEmpty() }.joinToString(" ")
+    }
+
+    private suspend fun runClaude(): String = coroutineScope {
+        val socket = openClaude(forceRefresh = false)
+        val transcript = Transcript(cumulative = socket.conversationEngine)
+        val finished = CompletableDeferred<Unit>()
+        var closeSent = false
+        var serverError: String? = null
+        var noData: kotlinx.coroutines.Job? = null
+
+        val reader = launch {
+            for (event in socket.events) {
+                when (event) {
+                    is WsEvent.Message -> {
+                        val msg = runCatching { AppJson.parseToJsonElement(event.text).jsonObject }.getOrNull() ?: continue
+                        fun str(key: String) = (msg[key] as? JsonPrimitive)?.contentOrNull
+                        when (str("type")) {
+                            "TranscriptText" -> {
+                                if (closeSent) noData?.cancel()
+                                transcript.interim(str("data").orEmpty())
+                                _partial.value = transcript.text
+                            }
+                            "TranscriptEndpoint" -> {
+                                transcript.endpoint()
+                                _partial.value = transcript.text
+                                if (closeSent) finished.complete(Unit)
+                            }
+                            "TranscriptError", "error" -> if (!closeSent) {
+                                serverError = str("description") ?: str("message") ?: str("error_code") ?: "error desconocido"
+                                stopRequested = true
+                            }
+                        }
+                    }
+                    is WsEvent.Failed -> {
+                        if (!closeSent) {
+                            serverError = event.error.message ?: "conexión perdida"
+                            stopRequested = true
+                        }
+                        finished.complete(Unit)
+                    }
+                    WsEvent.Closed -> finished.complete(Unit)
+                    WsEvent.Open -> Unit
+                }
+            }
+        }
+        val keepAlive = launch {
+            while (true) {
+                socket.ws.send(KEEP_ALIVE)
+                delay(KEEP_ALIVE_MS)
+            }
+        }
+        try {
+            capture { chunk, _ -> socket.ws.send(chunk.toByteString()) }
+            keepAlive.cancel()
+            _phase.value = Phase.TRANSCRIBING
+            closeSent = true
+            socket.ws.send(CLOSE_STREAM)
+            // The server flushes the last words and an endpoint; give up quickly when nothing comes.
+            noData = launch {
+                delay(FINALIZE_NO_DATA_MS)
+                finished.complete(Unit)
+            }
+            withTimeoutOrNull(FINALIZE_SAFETY_MS) { finished.await() }
+            transcript.endpoint()
+            val text = transcript.text
+            serverError?.let { if (text.isBlank()) throw DictationException("El dictado de Claude falló: $it") }
+            text
+        } finally {
+            keepAlive.cancel()
+            noData?.cancel()
+            reader.cancel()
+            socket.ws.close(1000, null)
+        }
+    }
+
+    private fun failure(service: String, e: LlmException) = DictationException(
+        when (e.status) {
+            401 -> "$service rechazó la sesión; vuelve a iniciar sesión en Ajustes › Cuenta."
+            403 -> "$service no permite el dictado con esta cuenta (403). ${e.message}"
+            429 -> "Demasiadas transcripciones seguidas en $service; espera un poco."
+            else -> "Error del dictado de $service: ${e.message}"
+        }
+    )
+
+    companion object {
+        private const val SAMPLE_RATE = 16_000
+        /** 100 ms of 16-bit mono audio. */
+        private const val CHUNK_BYTES = SAMPLE_RATE * 2 / 10
+        private const val BYTES_PER_SECOND = SAMPLE_RATE * 2
+        /** A pause this long ends a Codex phrase, which is then transcribed while the user keeps talking. */
+        private const val PHRASE_PAUSE_MS = 600L
+        private const val MIN_PHRASE_MS = 1_000L
+        private const val MAX_LEADING_SILENCE_MS = 1_500L
+        private const val LEAD_IN_BYTES = BYTES_PER_SECOND * 3 / 10
+        /** Louder than this (dBFS) counts as speech. */
+        private const val SPEECH_DBFS = -42f
+        /** Safety cap: a capture nobody stops ends after this long. */
+        private const val MAX_RECORDING_MS = 600_000L
+        private const val CONNECT_TIMEOUT_MS = 15_000L
+        private const val KEEP_ALIVE_MS = 8_000L
+        private const val FINALIZE_NO_DATA_MS = 1_500L
+        private const val FINALIZE_SAFETY_MS = 5_000L
+        private const val KEEP_ALIVE = """{"type":"KeepAlive"}"""
+        private const val CLOSE_STREAM = """{"type":"CloseStream"}"""
+        private val CODEX_HEADERS = setOf("Authorization", "ChatGPT-Account-Id", "originator", "User-Agent")
+        private val CLAUDE_HEADERS = setOf("Authorization", "User-Agent", "x-app")
+    }
+}
