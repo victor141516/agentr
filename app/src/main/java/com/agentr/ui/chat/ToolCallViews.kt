@@ -124,6 +124,9 @@ private fun ToolCallRow(item: ToolCallUi, running: Boolean, initiallyExpanded: B
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(display.title, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (!expanded && result != null && result.durationMs > 0 && display.summary.isEmpty()) {
+                    Text(formatToolDuration(result.durationMs), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+                }
                 if (display.summary.isNotEmpty()) {
                     Text(
                         display.summary,
@@ -156,7 +159,7 @@ private fun ToolCallRow(item: ToolCallUi, running: Boolean, initiallyExpanded: B
             )
         }
         AnimatedVisibility(expanded) {
-            ToolCallDetails(call, result, onOpenImage)
+            ToolCallDetailsPretty(call, result, onOpenImage)
         }
     }
 }
