@@ -25,7 +25,11 @@ internal class ShellJob(
     val shell: PrivilegedShell,
     val process: Process,
     val logFile: File,
+    /** Conversation whose agent started it (null for jobs started outside a conversation). */
+    val conversationId: String? = null,
 ) {
+    /** True once the agent has seen the job finished (sync result, shell_output or shell_kill). */
+    @Volatile var reported = false
     val pidFile = "$PID_DIR/$id.pid"
     val startedAt = System.currentTimeMillis()
     @Volatile var endedAt: Long? = null
@@ -75,8 +79,12 @@ internal object ShellJobs {
 
     fun all(): List<ShellJob> = jobs.values.sortedBy { it.startedAt }
 
+    /** Finished jobs of [conversationId] the agent has not seen yet. */
+    fun unreported(conversationId: String): List<ShellJob> =
+        all().filter { it.done && !it.reported && it.conversationId == conversationId }
+
     /** Starts [command] in a new session so the whole tree (proot, gradle…) can be killed as a group. */
-    suspend fun start(context: Context, shell: PrivilegedShell, command: String): ShellJob {
+    suspend fun start(context: Context, shell: PrivilegedShell, command: String, conversationId: String? = null): ShellJob {
         prune(context)
         val id = "j${counter.incrementAndGet()}"
         val inner = "mkdir -p $PID_DIR; echo \$\$ > $PID_DIR/$id.pid; exec sh -c \"\$1\""
@@ -84,7 +92,7 @@ internal object ShellJobs {
         val process = shell.spawn(wrapped)
         runCatching { process.outputStream.close() }
         val dir = File(context.cacheDir, "shell-jobs").apply { mkdirs() }
-        val job = ShellJob(id, command, shell, process, File(dir, "$id.log"))
+        val job = ShellJob(id, command, shell, process, File(dir, "$id.log"), conversationId)
         jobs[id] = job
         scope.launch {
             runCatching {

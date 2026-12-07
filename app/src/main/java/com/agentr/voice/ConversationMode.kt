@@ -13,6 +13,11 @@ import com.agentr.core.model.Part
 import com.agentr.core.model.Role
 import com.agentr.core.settings.VoiceEngine
 import com.agentr.tools.normalizeName
+import com.agentr.tools.shell.ShellJob
+import com.agentr.tools.shell.ShellJobs
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -94,10 +99,16 @@ object ConversationMode {
     private suspend fun loop(context: Context, graph: AppGraph, conversationId: String) {
         var emptyRounds = 0
         while (true) {
-            // 1. Listen.
+            // 1. Listen, unless a background job finished meanwhile: then the agent reports it first.
+            val finished = ShellJobs.unreported(conversationId)
+            if (finished.isNotEmpty()) {
+                finished.forEach { it.reported = true }
+                runTurn(context, graph, conversationId, jobNotice(finished), shown = "(aviso: terminó ${finished.joinToString { it.id }})")
+                continue
+            }
             set(conversationId, Phase.LISTENING)
             beep()
-            val heard = listen(context, graph, conversationId).trim()
+            val heard = listenOrJob(context, graph, conversationId)?.trim() ?: continue
             if (heard.isBlank()) {
                 if (++emptyRounds >= MAX_EMPTY_ROUNDS) { finish("Modo conversación terminado por inactividad"); return }
                 continue
@@ -105,21 +116,56 @@ object ConversationMode {
             emptyRounds = 0
             if (normalizeName(heard).trim(' ', '.', '!', '¡') in STOP_WORDS) { finish("Modo conversación terminado"); return }
 
-            // 2. Send and wait for the agent.
-            set(conversationId, Phase.THINKING, heard)
-            if (graph.agent.runs.value[conversationId] != null) graph.agent.runs.first { it[conversationId] == null }
-            graph.agent.send(conversationId, heard)
-            graph.agent.runs.first { it[conversationId] != null }
-            graph.agent.runs.first { it[conversationId] == null }
+            // 2-3. Send, wait for the agent and read the answer.
+            runTurn(context, graph, conversationId, heard, shown = heard)
+        }
+    }
 
-            // 3. Read the answer.
-            val answer = lastAnswer(graph, conversationId)
-            if (answer.isNotBlank()) {
-                set(conversationId, Phase.SPEAKING)
-                val key = "conv-${System.currentTimeMillis()}"
-                ReadAloud.speak(context, key, answer, graph.settings.current.ttsVoice, graph.settings.current.ttsRatePercent)
-                ReadAloud.speaking.first { it != key }
+    private suspend fun runTurn(context: Context, graph: AppGraph, conversationId: String, message: String, shown: String) {
+        set(conversationId, Phase.THINKING, shown)
+        if (graph.agent.runs.value[conversationId] != null) graph.agent.runs.first { it[conversationId] == null }
+        graph.agent.send(conversationId, message)
+        graph.agent.runs.first { it[conversationId] != null }
+        graph.agent.runs.first { it[conversationId] == null }
+        val answer = lastAnswer(graph, conversationId)
+        if (answer.isNotBlank()) {
+            set(conversationId, Phase.SPEAKING)
+            val key = "conv-${System.currentTimeMillis()}"
+            ReadAloud.speak(context, key, answer, graph.settings.current.ttsVoice, graph.settings.current.ttsRatePercent)
+            ReadAloud.speaking.first { it != key }
+        }
+    }
+
+    /** Message sent on the user's behalf when background jobs finish. */
+    private fun jobNotice(jobs: List<ShellJob>): String = buildString {
+        append("[Aviso automático de Agentr, no lo ha dicho el usuario] Han terminado trabajos de shell en segundo plano: ")
+        append(jobs.joinToString("; ") { "${it.id} (${it.status()}, `${it.command.take(80)}`)" })
+        append(". Revisa su salida con shell_output y cuéntale al usuario el resultado en una o dos frases.")
+    }
+
+    /**
+     * Listens; returns null (without sending anything) when a background job of this conversation finishes
+     * before the user has started speaking, so the loop can report it.
+     */
+    private suspend fun listenOrJob(context: Context, graph: AppGraph, conversationId: String): String? = coroutineScope {
+        val listening = async { listen(context, graph, conversationId) }
+        val watcher = launch {
+            while (true) {
+                delay(500)
+                if (ShellJobs.unreported(conversationId).isNotEmpty() && _state.value?.partial.isNullOrBlank()) {
+                    currentDictation?.stop()
+                    listening.cancel()
+                    break
+                }
             }
+        }
+        try {
+            listening.await()
+        } catch (e: CancellationException) {
+            if (!isActive) throw e
+            null
+        } finally {
+            watcher.cancel()
         }
     }
 

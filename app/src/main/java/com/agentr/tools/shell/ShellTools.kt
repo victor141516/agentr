@@ -44,6 +44,7 @@ private fun takeNew(j: ShellJob, filter: Regex?, tailLines: Int?): String {
 }
 
 private fun report(j: ShellJob, output: String, label: String? = null): ToolOutput {
+    if (j.done) j.reported = true
     val head = buildString {
         append(label ?: "Job ${j.id}").append(": ").append(j.status()).append(" after ").append(formatDuration(j.elapsedMs()))
     }
@@ -72,7 +73,7 @@ private val runShell = tool(
 ) { args ->
     val command = args.reqStr("command")
     val shell = shell()
-    val j = try { ShellJobs.start(context, shell, command) } catch (e: IOException) {
+    val j = try { ShellJobs.start(context, shell, command, conversationId) } catch (e: IOException) {
         return@tool ToolOutput.error("Could not start the command (${shell.label}): ${e.message}")
     }
     if (args.bool("background") == true) {
@@ -82,6 +83,7 @@ private val runShell = tool(
     ShellJobs.await(j, waitS * 1000L)
     val out = takeNew(j, null, null)
     if (!j.done) return@tool report(j, out, "Still running after $waitS s (job ${j.id}, ${shell.label})")
+    j.reported = true
     ToolOutput(
         "Exit code ${j.exitCode} (${shell.label}, ${formatDuration(j.elapsedMs())})\n" + out.ifBlank { "(no output)" },
         isError = (j.exitCode ?: 0) < 0,

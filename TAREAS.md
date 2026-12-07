@@ -98,3 +98,4 @@ Objetivo: que el agente pueda "entregar" un archivo al usuario y que este lo abr
 - [x] Se termina con el botón, la notificación, diciendo «terminar/para/basta» o tras 2 rondas sin hablar.
 - [x] Mientras está activo, el agente responde breve y sin Markdown (instrucción en el system prompt).
 - [ ] Escuchar mientras habla (barge-in por voz) con cancelación de eco.
+- [x] En modo conversación, las tareas largas van a segundo plano (instrucción) y, al terminar un trabajo, la app lanza un turno automático para que el agente cuente el resultado (también interrumpe la escucha si aún no has hablado).
