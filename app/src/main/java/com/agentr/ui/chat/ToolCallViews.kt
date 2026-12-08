@@ -57,8 +57,8 @@ import com.agentr.ui.components.prettyJson
 import com.agentr.ui.components.toolDisplay
 import com.agentr.tools.interaction.AskUserTool
 import com.agentr.tools.shell.ShellJobs
-import androidx.compose.material.icons.rounded.Autorenew
-import androidx.compose.animation.core.animateFloat
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 private const val RESULT_PREVIEW_CHARS = 600
@@ -206,18 +206,12 @@ private fun ToolStatusIndicator(call: Part.ToolCall, result: Part.ToolResult?, r
     }
 }
 
-/** Rotating arrows: a command still running in the background. */
+/** A command still running in the background: the same spinner as a tool that is running now. */
 @Composable
 private fun BackgroundIcon() {
-    val angle by androidx.compose.animation.core.rememberInfiniteTransition(label = "bg").animateFloat(
-        0f, 360f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1600, easing = androidx.compose.animation.core.LinearEasing)),
-        label = "angle",
-    )
-    Icon(
-        Icons.Rounded.Autorenew,
-        contentDescription = "En segundo plano",
-        tint = MaterialTheme.colorScheme.tertiary,
-        modifier = Modifier.size(20.dp).rotate(angle),
+    CircularProgressIndicator(
+        Modifier.size(18.dp).semantics { contentDescription = "En segundo plano" },
+        strokeWidth = 2.dp,
     )
 }
 
