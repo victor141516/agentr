@@ -34,6 +34,14 @@ internal fun LazyListScope.readAloudSection(graph: AppGraph, settings: AppSettin
             checked = settings.ttsAutoRead,
         ) { on -> graph.updateSettings { it.copy(ttsAutoRead = on) } }
     }
+    item(key = "assistant_conversation") {
+        SettingsSwitch(
+            icon = Icons.Outlined.RecordVoiceOver,
+            title = "Asistente en modo conversación",
+            summary = "Al abrir Agentr con el botón del asistente, escucha, envía al terminar la frase, lee la respuesta y sigue escuchando. Desactívalo para dictar y pulsar Enviar.",
+            checked = settings.assistantConversation,
+        ) { on -> graph.updateSettings { it.copy(assistantConversation = on) } }
+    }
     item(key = "tts_rate") {
         SettingsSlider(
             icon = Icons.Outlined.Speed,
