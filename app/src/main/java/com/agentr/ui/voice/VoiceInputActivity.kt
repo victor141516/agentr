@@ -148,6 +148,7 @@ open class VoiceInputActivity : ComponentActivity() {
         )
         overlayActivity = true
         ConversationMode.overlayVisible.value = true
+        frostBackground()
         setContent { AgentrTheme { ConversationSheet() } }
         // The overlay stays for the whole conversation (questions, answers, background commands) and only gets out
         // of the way when the mode ends or the agent starts using the screen (tapping, opening apps…).
@@ -343,6 +344,25 @@ open class VoiceInputActivity : ComponentActivity() {
     }
 
     private var overlayActivity = false
+
+    /**
+     * Frosted glass: the app behind is subtly blurred (Android 12+ cross-window blur) while the assistant stays
+     * sharp. When the device or battery saver disables blur, the overlay's own gradient is enough.
+     */
+    private fun frostBackground() {
+        val radius = (18 * resources.displayMetrics.density).toInt()
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+        fun apply(enabled: Boolean) {
+            window.attributes = window.attributes.apply { blurBehindRadius = if (enabled) radius else 0 }
+        }
+        val wm = getSystemService(android.view.WindowManager::class.java)
+        apply(wm.isCrossWindowBlurEnabled)
+        val listener = java.util.function.Consumer<Boolean> { apply(it) }
+        window.decorView.addOnAttachStateChangeListener(object : android.view.View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: android.view.View) = wm.addCrossWindowBlurEnabledListener(listener)
+            override fun onViewDetachedFromWindow(v: android.view.View) = wm.removeCrossWindowBlurEnabledListener(listener)
+        })
+    }
 
     override fun onDestroy() {
         if (overlayActivity) ConversationMode.overlayVisible.value = false
