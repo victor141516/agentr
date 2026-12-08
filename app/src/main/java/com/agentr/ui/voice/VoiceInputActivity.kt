@@ -155,6 +155,7 @@ open class VoiceInputActivity : ComponentActivity() {
         lifecycleScope.launch {
             kotlinx.coroutines.flow.combine(ConversationMode.state, ConversationMode.usingScreen) { s, screen -> s == null || screen }
                 .first { it }
+            closedByApp = true
             finish()
         }
         return true
@@ -338,12 +339,19 @@ open class VoiceInputActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        if (overlayActivity) ConversationMode.overlayVisible.value = false
+        if (overlayActivity) {
+            ConversationMode.overlayVisible.value = false
+            // The user left the assistant (back, home, recents…): end the conversation mode too. When the app
+            // itself closes it (the agent needs the screen, or the mode already ended) the mode carries on.
+            if (!closedByApp && !isChangingConfigurations) ConversationMode.stop(null)
+        }
         // Leaving the screen cancels the capture; the bubble stays available.
         if (!isChangingConfigurations && !awaitingResult) finish()
     }
 
     private var overlayActivity = false
+    /** The overlay is being closed by the app (screen tools or end of the mode), not by the user. */
+    private var closedByApp = false
 
     /**
      * Frosted glass: the app behind is subtly blurred (Android 12+ cross-window blur) while the assistant stays
