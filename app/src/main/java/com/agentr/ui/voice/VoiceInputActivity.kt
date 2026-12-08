@@ -350,7 +350,7 @@ open class VoiceInputActivity : ComponentActivity() {
      * sharp. When the device or battery saver disables blur, the overlay's own gradient is enough.
      */
     private fun frostBackground() {
-        val radius = (18 * resources.displayMetrics.density).toInt()
+        val radius = (7 * resources.displayMetrics.density).toInt()
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
         fun apply(enabled: Boolean) {
             window.attributes = window.attributes.apply { blurBehindRadius = if (enabled) radius else 0 }
