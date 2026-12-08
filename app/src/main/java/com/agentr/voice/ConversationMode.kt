@@ -54,8 +54,15 @@ object ConversationMode {
     val activeConversationId: String? get() = _state.value?.conversationId
 
     private const val SILENCE_END_MS = 1_500L
-    /** With Claude the server's endpoint ends the turn; volume only acts as a fallback after this much quiet. */
+    /** With Claude the punctuation ends the turn; volume only acts as a fallback after this much quiet. */
     private const val CLAUDE_FALLBACK_SILENCE_MS = 6_000L
+    /** Claude's text ends in . ? ! and has not changed for this long: the phrase is over. */
+    private const val PUNCTUATED_STABLE_MS = 700L
+    /** Text without final punctuation that has not changed for this long (a pause mid-sentence). */
+    private const val UNPUNCTUATED_STABLE_MS = 2_000L
+    /** The microphone must also be quiet this long, so speaking on right after a period is not cut. */
+    private const val MIC_QUIET_MS = 400L
+    private val SENTENCE_END = Regex("[.?!…][\"'»”)\\]]*$")
     private const val NO_SPEECH_MS = 30_000L
     private const val MAX_EMPTY_ROUNDS = 2
     private const val SPEECH_LEVEL = 0.25f
@@ -225,15 +232,23 @@ object ConversationMode {
                 var lastActivity = started
                 var heardSpeech = false
                 var lastPartial = ""
+                var lastTextChange = started
+                var lastVoice = 0L
                 while (true) {
                     delay(50)
                     val now = System.currentTimeMillis()
                     val partial = dictation.partial.value
-                    if (partial != lastPartial) { lastPartial = partial; lastActivity = now; if (partial.isNotBlank()) heardSpeech = true }
-                    if (dictation.level.value > SPEECH_LEVEL) { lastActivity = now; heardSpeech = true }
+                    if (partial != lastPartial) { lastPartial = partial; lastActivity = now; lastTextChange = now; if (partial.isNotBlank()) heardSpeech = true }
+                    if (dictation.level.value > SPEECH_LEVEL) { lastActivity = now; lastVoice = now; heardSpeech = true }
                     _state.value?.let { if (it.phase == Phase.LISTENING) _state.value = it.copy(partial = partial) }
-                    // Claude confirms the phrase after a pause (TranscriptEndpoint): send right away.
-                    if (useEndpoint && dictation.phraseEnds.value > 0 && dictation.partial.value.isNotBlank()) { VoiceTrace.mark("stop", "fin de frase de Claude"); dictation.finishNow(); break }
+                    // Claude punctuates each phrase when it ends: send once the text ends a sentence and stays still.
+                    if (useEndpoint && partial.isNotBlank()) {
+                        val ended = SENTENCE_END.containsMatchIn(partial.trimEnd())
+                        val still = now - lastTextChange
+                        val quiet = now - lastVoice >= MIC_QUIET_MS
+                        if (ended && still >= PUNCTUATED_STABLE_MS && quiet) { VoiceTrace.mark("stop", "puntuación + ${still} ms sin cambios"); dictation.finishNow(); break }
+                        if (!ended && still >= UNPUNCTUATED_STABLE_MS && quiet) { VoiceTrace.mark("stop", "sin puntuación, ${still} ms sin cambios"); dictation.finishNow(); break }
+                    }
                     if (heardSpeech && now - lastActivity > silenceEnd) { VoiceTrace.mark("stop", "silencio por volumen"); dictation.stop(); break }
                     if (!heardSpeech && now - started > NO_SPEECH_MS) { dictation.stop(); break }
                 }

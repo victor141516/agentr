@@ -247,15 +247,15 @@ class CloudDictation(private val graph: AppGraph, private val engine: VoiceEngin
         data object Closed : WsEvent
     }
 
-    private class Socket(val ws: WebSocket, val events: Channel<WsEvent>, val conversationEngine: Boolean)
+    private class Socket(val ws: WebSocket, val events: Channel<WsEvent>)
 
-    private suspend fun openClaude(forceRefresh: Boolean, conversationEngine: Boolean = true): Socket {
+    private suspend fun openClaude(forceRefresh: Boolean): Socket {
         val auth = graph.auth.headers(AuthMethod.CLAUDE_OAUTH, forceRefresh = forceRefresh)
-        // The conversation engine (Deepgram Nova 3, as Claude Code uses) streams interim text while the user
-        // speaks; the classic stream only sends each phrase once it ends.
-        val engineParams = if (conversationEngine) "&use_conversation_engine=true&stt_provider=deepgram-nova3" else ""
+        // Conversation engine (Deepgram Nova 3, as Claude Code uses): streams the cumulative, punctuated text
+        // while the user speaks. The end of the stream is the only endpoint it sends.
         val url = endpoints.claudeVoiceStream + "?encoding=linear16&sample_rate=$SAMPLE_RATE&channels=1" +
-            "&endpointing_ms=300&utterance_end_ms=1000&language=$language$engineParams"
+            "&endpointing_ms=300&utterance_end_ms=1000&language=$language" +
+            "&use_conversation_engine=true&stt_provider=deepgram-nova3"
         val request = Request.Builder().url(url).apply {
             auth.forEach { (k, v) -> if (k in CLAUDE_HEADERS) header(k, v) }
         }.build()
@@ -285,16 +285,12 @@ class CloudDictation(private val graph: AppGraph, private val engine: VoiceEngin
         })
         val first = withTimeoutOrNull(CONNECT_TIMEOUT_MS) { events.receive() }
         when (first) {
-            WsEvent.Open -> { VoiceTrace.mark("ws_open"); return Socket(ws, events, conversationEngine) }
+            WsEvent.Open -> { VoiceTrace.mark("ws_open"); return Socket(ws, events) }
             is WsEvent.Failed -> {
                 val status = first.response?.code
                 val body = runCatching { first.response?.body?.string() }.getOrNull().orEmpty()
                 first.response?.close()
-                if (status == 401 && !forceRefresh) return openClaude(forceRefresh = true, conversationEngine)
-                // An older server without the conversation engine: fall back to the classic stream.
-                if (conversationEngine && status != null && status in 400..499 && status != 401 && status != 403) {
-                    return openClaude(forceRefresh, conversationEngine = false)
-                }
+                if (status == 401 && !forceRefresh) return openClaude(forceRefresh = true)
                 throw if (first.response != null) failure("Claude", httpError(first.response, body))
                 else DictationException("No se pudo conectar con el dictado de Claude: ${first.error.message ?: first.error.javaClass.simpleName}")
             }
@@ -306,20 +302,15 @@ class CloudDictation(private val graph: AppGraph, private val engine: VoiceEngin
     }
 
     /**
-     * Joins the server's transcript messages. With the conversation engine every TranscriptText is the
-     * whole (revisable) text of the open segment, so the newest one replaces the previous; an endpoint
-     * closes the segment. The classic stream may instead start a new segment without an endpoint, which
-     * shows up as a text that does not continue the previous one.
+     * Joins the server's transcript messages: every TranscriptText is the whole (revisable) text of the open
+     * segment, so the newest one replaces the previous; an endpoint closes the segment.
      */
-    private class Transcript(private val cumulative: Boolean) {
+    private class Transcript {
         private val done = mutableListOf<String>()
         private var current = ""
 
         fun interim(text: String) {
             if (text.isBlank()) return
-            val prev = current.trimStart()
-            val next = text.trimStart()
-            if (!cumulative && prev.isNotEmpty() && !next.startsWith(prev) && !prev.startsWith(next)) endpoint()
             current = text
         }
 
@@ -333,7 +324,7 @@ class CloudDictation(private val graph: AppGraph, private val engine: VoiceEngin
 
     private suspend fun runClaude(): String = coroutineScope {
         val socket = openClaude(forceRefresh = false)
-        val transcript = Transcript(cumulative = socket.conversationEngine)
+        val transcript = Transcript()
         val finished = CompletableDeferred<Unit>()
         var closeSent = false
         var serverError: String? = null
