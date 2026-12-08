@@ -218,14 +218,14 @@ object ConversationMode {
                 var heardSpeech = false
                 var lastPartial = ""
                 while (true) {
-                    delay(100)
+                    delay(50)
                     val now = System.currentTimeMillis()
                     val partial = dictation.partial.value
                     if (partial != lastPartial) { lastPartial = partial; lastActivity = now; if (partial.isNotBlank()) heardSpeech = true }
                     if (dictation.level.value > SPEECH_LEVEL) { lastActivity = now; heardSpeech = true }
                     _state.value?.let { if (it.phase == Phase.LISTENING) _state.value = it.copy(partial = partial) }
                     // Claude confirms the phrase after a pause (TranscriptEndpoint): send right away.
-                    if (useEndpoint && dictation.phraseEnds.value > 0 && dictation.partial.value.isNotBlank()) { dictation.stop(); break }
+                    if (useEndpoint && dictation.phraseEnds.value > 0 && dictation.partial.value.isNotBlank()) { dictation.finishNow(); break }
                     if (heardSpeech && now - lastActivity > silenceEnd) { dictation.stop(); break }
                     if (!heardSpeech && now - started > NO_SPEECH_MS) { dictation.stop(); break }
                 }

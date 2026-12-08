@@ -74,6 +74,17 @@ class CloudDictation(private val graph: AppGraph, private val engine: VoiceEngin
     @Volatile private var stopRequested = false
 
     /** Ends the recording now and transcribes what was said. Pauses never end it on their own. */
+    /**
+     * Ends now and returns the text already confirmed, without waiting for the server to flush (used when Claude
+     * has just confirmed the end of the phrase, so there is nothing left to wait for).
+     */
+    fun finishNow() {
+        skipFinalize = true
+        stopRequested = true
+    }
+
+    @Volatile private var skipFinalize = false
+
     fun stop() {
         stopRequested = true
     }
@@ -360,6 +371,10 @@ class CloudDictation(private val graph: AppGraph, private val engine: VoiceEngin
         try {
             capture { chunk, _ -> socket.ws.send(chunk.toByteString()) }
             keepAlive.cancel()
+            if (skipFinalize) {
+                transcript.endpoint()
+                return@coroutineScope transcript.text
+            }
             _phase.value = Phase.TRANSCRIBING
             closeSent = true
             socket.ws.send(CLOSE_STREAM)
