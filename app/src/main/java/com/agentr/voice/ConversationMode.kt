@@ -54,6 +54,8 @@ object ConversationMode {
     val activeConversationId: String? get() = _state.value?.conversationId
 
     private const val SILENCE_END_MS = 1_500L
+    /** With Claude the server's endpoint ends the turn; volume only acts as a fallback after this much quiet. */
+    private const val CLAUDE_FALLBACK_SILENCE_MS = 6_000L
     private const val NO_SPEECH_MS = 30_000L
     private const val MAX_EMPTY_ROUNDS = 2
     private const val SPEECH_LEVEL = 0.25f
@@ -208,6 +210,8 @@ object ConversationMode {
         kotlinx.coroutines.coroutineScope {
             val dictation = CloudDictation(graph, engine)
             currentDictation = dictation
+            val useEndpoint = engine == VoiceEngine.CLAUDE
+            val silenceEnd = if (useEndpoint) CLAUDE_FALLBACK_SILENCE_MS else SILENCE_END_MS
             val watcher = launch {
                 val started = System.currentTimeMillis()
                 var lastActivity = started
@@ -220,7 +224,9 @@ object ConversationMode {
                     if (partial != lastPartial) { lastPartial = partial; lastActivity = now; if (partial.isNotBlank()) heardSpeech = true }
                     if (dictation.level.value > SPEECH_LEVEL) { lastActivity = now; heardSpeech = true }
                     _state.value?.let { if (it.phase == Phase.LISTENING) _state.value = it.copy(partial = partial) }
-                    if (heardSpeech && now - lastActivity > SILENCE_END_MS) { dictation.stop(); break }
+                    // Claude confirms the phrase after a pause (TranscriptEndpoint): send right away.
+                    if (useEndpoint && dictation.phraseEnds.value > 0 && dictation.partial.value.isNotBlank()) { dictation.stop(); break }
+                    if (heardSpeech && now - lastActivity > silenceEnd) { dictation.stop(); break }
                     if (!heardSpeech && now - started > NO_SPEECH_MS) { dictation.stop(); break }
                 }
             }

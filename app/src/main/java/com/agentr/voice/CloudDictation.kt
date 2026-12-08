@@ -64,6 +64,13 @@ class CloudDictation(private val graph: AppGraph, private val engine: VoiceEngin
     /** Microphone level, 0..1. */
     val level: StateFlow<Float> = _level
 
+    private val _phraseEnds = MutableStateFlow(0)
+    /**
+     * Phrases the server has confirmed as finished (Claude's TranscriptEndpoint, sent after a pause), counted only
+     * while recording and when some text was heard. Codex never increments it.
+     */
+    val phraseEnds: StateFlow<Int> = _phraseEnds
+
     @Volatile private var stopRequested = false
 
     /** Ends the recording now and transcribes what was said. Pauses never end it on their own. */
@@ -323,6 +330,7 @@ class CloudDictation(private val graph: AppGraph, private val engine: VoiceEngin
                             "TranscriptEndpoint" -> {
                                 transcript.endpoint()
                                 _partial.value = transcript.text
+                                if (!closeSent && transcript.text.isNotBlank()) _phraseEnds.value += 1
                                 if (closeSent) finished.complete(Unit)
                             }
                             "TranscriptError", "error" -> if (!closeSent) {
