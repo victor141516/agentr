@@ -39,7 +39,14 @@ import kotlin.coroutines.resume
 object ConversationMode {
     enum class Phase { LISTENING, THINKING, SPEAKING }
 
-    data class State(val conversationId: String, val phase: Phase, val partial: String = "", val engine: String = "")
+    data class State(
+        val conversationId: String,
+        val phase: Phase,
+        val partial: String = "",
+        val engine: String = "",
+        /** Agent's reply of this turn as it arrives (streamed text, early sentences and the final answer). */
+        val reply: String = "",
+    )
 
     private val _state = MutableStateFlow<State?>(null)
     val state: StateFlow<State?> = _state.asStateFlow()
@@ -173,6 +180,17 @@ object ConversationMode {
         VoiceTrace.mark("agent_start")
         // While the agent works, read at once the text that comes with tool calls ("Vale, miro el código…").
         coroutineScope {
+            // Show the reply as it is written: persisted assistant text of this turn plus the live draft.
+            val shown = launch {
+                kotlinx.coroutines.flow.combine(graph.conversations.observe(conversationId), graph.agent.runs) { c, runs ->
+                    val msgs = c?.messages.orEmpty()
+                    val lastUser = msgs.indexOfLast { it.role == Role.USER }
+                    val done = msgs.drop(lastUser + 1).filter { it.role == Role.ASSISTANT }
+                        .flatMap { m -> m.parts.filterIsInstance<Part.Text>().map { it.text.trim() } }.filter { it.isNotEmpty() }
+                    val draft = runs[conversationId]?.draftText?.trim().orEmpty()
+                    (if (draft.isNotEmpty() && done.lastOrNull() != draft) done + draft else done).joinToString("\n\n")
+                }.collect { setReply(it) }
+            }
             val early = launch {
                 graph.conversations.observe(conversationId).collect { c ->
                     val msgs = c?.messages.orEmpty()
@@ -197,7 +215,9 @@ object ConversationMode {
             }
             graph.agent.runs.first { it[conversationId] == null }
             early.cancel()
+            shown.cancel()
         }
+        setReply(lastAnswer(graph, conversationId))
         VoiceTrace.mark("agent_end")
         val answer = lastAnswer(graph, conversationId, skip = spoken)
         if (answer.isNotBlank()) {
@@ -246,7 +266,13 @@ object ConversationMode {
     }
 
     private fun set(id: String, phase: Phase, partial: String = "") {
-        _state.value = _state.value?.copy(phase = phase, partial = partial) ?: State(id, phase, partial)
+        // A new listening clears the previous reply; thinking/speaking keep it on screen.
+        _state.value = _state.value?.copy(phase = phase, partial = partial, reply = if (phase == Phase.LISTENING) "" else _state.value?.reply.orEmpty())
+            ?: State(id, phase, partial)
+    }
+
+    private fun setReply(text: String) {
+        _state.value?.let { if (it.reply != text) _state.value = it.copy(reply = text) }
     }
 
     /** Text of the assistant messages after the last user message. */

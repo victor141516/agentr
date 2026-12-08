@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -108,7 +110,33 @@ fun AssistantOverlay(
                 .clickable(remember { MutableInteractionSource() }, indication = null) {},
         ) {
             val partial = state?.partial.orEmpty()
-            AnimatedContent(
+            val reply = state?.reply.orEmpty()
+            if (phase != ConversationMode.Phase.LISTENING && reply.isNotBlank()) {
+                // What the user said, small, and the reply as it arrives, large and scrollable.
+                if (partial.isNotBlank()) {
+                    Text(
+                        partial,
+                        color = Color.White.copy(alpha = 0.55f),
+                        fontSize = 15.sp,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                val scroll = androidx.compose.foundation.rememberScrollState()
+                androidx.compose.runtime.LaunchedEffect(reply) { scroll.animateScrollTo(scroll.maxValue) }
+                Text(
+                    reply,
+                    color = Color.White.copy(alpha = 0.97f),
+                    fontSize = 21.sp,
+                    lineHeight = 29.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(scroll),
+                )
+            } else AnimatedContent(
                 targetState = when {
                     partial.isNotBlank() -> partial
                     phase == ConversationMode.Phase.THINKING -> "Pensando…"
