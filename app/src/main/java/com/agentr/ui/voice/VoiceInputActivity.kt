@@ -57,6 +57,7 @@ import androidx.lifecycle.lifecycleScope
 import com.agentr.core.settings.VoiceEngine
 import com.agentr.voice.CloudDictation
 import com.agentr.voice.ConversationMode
+import androidx.activity.enableEdgeToEdge
 import com.agentr.ui.chat.ConversationPanel
 import androidx.compose.runtime.collectAsState
 import kotlinx.coroutines.flow.first
@@ -141,10 +142,15 @@ open class VoiceInputActivity : ComponentActivity() {
         }
         val id = graph.conversations.create().id
         ConversationMode.start(this, graph, id)
+        enableEdgeToEdge(
+            androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+        )
         setContent { AgentrTheme { ConversationSheet() } }
-        // The sheet only covers the first listening: once the request is sent the agent may work on other apps.
+        // The overlay covers the first listening and a brief "Pensando…": then the agent may work on other apps.
         lifecycleScope.launch {
             ConversationMode.state.first { it == null || it.phase != ConversationMode.Phase.LISTENING }
+            if (ConversationMode.state.value != null) kotlinx.coroutines.delay(900)
             finish()
         }
         return true
@@ -153,36 +159,9 @@ open class VoiceInputActivity : ComponentActivity() {
     @Composable
     private fun ConversationSheet() {
         val s by ConversationMode.state.collectAsState()
+        val level by ConversationMode.level.collectAsState()
         fun cancel() { ConversationMode.stop(null); finish() }
-        Box(
-            contentAlignment = Alignment.BottomCenter,
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.32f))
-                .clickable(remember { MutableInteractionSource() }, indication = null, onClickLabel = "Cancelar") { cancel() },
-        ) {
-            Surface(
-                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier.fillMaxWidth().clickable(remember { MutableInteractionSource() }, indication = null) {},
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.navigationBarsPadding().padding(horizontal = 12.dp, vertical = 20.dp),
-                ) {
-                    Text("¿En qué te ayudo?", style = MaterialTheme.typography.titleMedium)
-                    s?.let { ConversationPanel(it, onTap = ConversationMode::interrupt, onStop = ::cancel) }
-                    Text(
-                        "Habla con normalidad: se envía al terminar la frase. Te contestaré en voz alta y seguiré escuchando. Di «terminar» para acabar.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                    )
-                }
-            }
-        }
+        AssistantOverlay(state = s, level = level, onCancel = ::cancel)
     }
 
     private fun requestMicrophone() {

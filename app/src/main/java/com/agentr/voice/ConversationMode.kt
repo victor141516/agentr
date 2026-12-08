@@ -43,6 +43,8 @@ object ConversationMode {
 
     private val _state = MutableStateFlow<State?>(null)
     val state: StateFlow<State?> = _state.asStateFlow()
+    /** Microphone level 0..1 while listening (for visuals). */
+    val level = MutableStateFlow(0f)
     /** Last reason the mode ended, for a snackbar (consumed by the UI). */
     val lastEnd = MutableStateFlow<String?>(null)
 
@@ -262,6 +264,7 @@ object ConversationMode {
                     delay(50)
                     val now = System.currentTimeMillis()
                     val partial = dictation.partial.value
+                    level.value = dictation.level.value
                     if (partial != lastPartial) { lastPartial = partial; lastActivity = now; lastTextChange = now; if (partial.isNotBlank()) heardSpeech = true }
                     if (dictation.level.value > SPEECH_LEVEL) { lastActivity = now; lastVoice = now; heardSpeech = true }
                     _state.value?.let { if (it.phase == Phase.LISTENING) _state.value = it.copy(partial = partial) }
