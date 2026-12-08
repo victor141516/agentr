@@ -137,13 +137,37 @@ object ConversationMode {
         set(conversationId, Phase.THINKING, shown)
         if (graph.agent.runs.value[conversationId] != null) graph.agent.runs.first { it[conversationId] == null }
         VoiceTrace.mark("send")
+        val spoken = HashSet<String>()
         graph.agent.send(conversationId, message)
         graph.agent.runs.first { it[conversationId] != null }
         VoiceTrace.mark("agent_start")
-        graph.agent.runs.first { it[conversationId] == null }
+        // While the agent works, read at once the text that comes with tool calls ("Vale, miro el código…").
+        coroutineScope {
+            val early = launch {
+                graph.conversations.observe(conversationId).collect { c ->
+                    val msgs = c?.messages.orEmpty()
+                    val lastUser = msgs.indexOfLast { it.role == Role.USER }
+                    msgs.drop(lastUser + 1)
+                        .filter { m -> m.role == Role.ASSISTANT && m.id !in spoken && m.parts.any { it is Part.ToolCall } }
+                        .forEach { m ->
+                            spoken += m.id
+                            val text = m.parts.filterIsInstance<Part.Text>().joinToString("\n") { it.text }.trim()
+                            if (text.isNotEmpty()) {
+                                VoiceTrace.mark("tts_early", "${text.length} caracteres")
+                                if (ReadAloud.speaking.value != null) ReadAloud.speaking.first { it == null }
+                                ReadAloud.speak(context, "conv-early-${m.id}", text, graph.settings.current.ttsVoice, graph.settings.current.ttsRatePercent)
+                            }
+                        }
+                }
+            }
+            graph.agent.runs.first { it[conversationId] == null }
+            early.cancel()
+        }
         VoiceTrace.mark("agent_end")
-        val answer = lastAnswer(graph, conversationId)
+        val answer = lastAnswer(graph, conversationId, skip = spoken)
         if (answer.isNotBlank()) {
+            // Let the early sentence finish instead of cutting it.
+            if (ReadAloud.speaking.value != null) ReadAloud.speaking.first { it == null }
             set(conversationId, Phase.SPEAKING)
             val key = "conv-${System.currentTimeMillis()}"
             VoiceTrace.mark("tts_request", "${answer.length} caracteres")
@@ -191,10 +215,10 @@ object ConversationMode {
     }
 
     /** Text of the assistant messages after the last user message. */
-    private fun lastAnswer(graph: AppGraph, conversationId: String): String {
+    private fun lastAnswer(graph: AppGraph, conversationId: String, skip: Set<String> = emptySet()): String {
         val messages = graph.conversations.get(conversationId)?.messages.orEmpty()
         val lastUser = messages.indexOfLast { it.role == Role.USER }
-        return messages.drop(lastUser + 1).filter { it.role == Role.ASSISTANT }
+        return messages.drop(lastUser + 1).filter { it.role == Role.ASSISTANT && it.id !in skip }
             .flatMap { m -> m.parts.filterIsInstance<Part.Text>().map { it.text } }
             .joinToString("\n\n").trim()
     }

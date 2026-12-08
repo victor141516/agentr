@@ -440,9 +440,6 @@ fun ChatScreen(
             if (!authReady) {
                 AuthBanner(onConnect = { onNavigate("settings/account") })
             }
-            conversationState?.takeIf { it.conversationId == conversationId }?.let { s ->
-                ConversationPanel(s, onTap = ConversationMode::interrupt, onStop = { ConversationMode.stop(null) })
-            }
             Composer(
                 value = vm.input,
                 onValueChange = { vm.input = it },
@@ -461,6 +458,9 @@ fun ChatScreen(
                 onCancelDictation = vm::cancelDictation,
                 onSend = { submit() },
                 onStop = vm::stop,
+                conversation = conversationState?.takeIf { it.conversationId == conversationId },
+                onEndConversation = { ConversationMode.stop(null) },
+                onInterruptConversation = ConversationMode::interrupt,
             )
         }
     }

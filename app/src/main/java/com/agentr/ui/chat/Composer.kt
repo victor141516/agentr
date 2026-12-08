@@ -63,6 +63,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.draw.scale
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.agentr.voice.CloudDictation
+import com.agentr.voice.ConversationMode
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.material.icons.rounded.Headset
+import androidx.compose.ui.text.TextRange
 
 @Composable
 fun Composer(
@@ -83,6 +91,10 @@ fun Composer(
     onSend: () -> Unit,
     onStop: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Hands-free mode of this chat: the transcript shows in the field, the mic becomes the headset, sending is automatic. */
+    conversation: ConversationMode.State? = null,
+    onEndConversation: () -> Unit = {},
+    onInterruptConversation: () -> Unit = {},
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -123,9 +135,14 @@ fun Composer(
                         .padding(horizontal = 4.dp, vertical = 12.dp),
                 ) {
                     val phase = dictation?.phase?.collectAsStateWithLifecycle()?.value
-                    if (value.text.isEmpty()) {
+                    val listeningText = conversation?.takeIf { it.phase == ConversationMode.Phase.LISTENING }?.partial.orEmpty()
+                    val shown = if (conversation != null) TextFieldValue(listeningText, TextRange(listeningText.length)) else value
+                    if (shown.text.isEmpty()) {
                         Text(
                             text = when {
+                                conversation?.phase == ConversationMode.Phase.LISTENING -> "Te escucho… se envía al terminar la frase"
+                                conversation?.phase == ConversationMode.Phase.THINKING -> "Pensando…"
+                                conversation?.phase == ConversationMode.Phase.SPEAKING -> "Respondiendo… toca aquí para interrumpir"
                                 phase == CloudDictation.Phase.CONNECTING -> "Conectando…"
                                 phase == CloudDictation.Phase.LISTENING -> "Te escucho…"
                                 phase == CloudDictation.Phase.TRANSCRIBING -> "Transcribiendo…"
@@ -134,10 +151,13 @@ fun Composer(
                             },
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = if (conversation?.phase == ConversationMode.Phase.SPEAKING) {
+                                Modifier.clickable(onClickLabel = "Interrumpir", onClick = onInterruptConversation)
+                            } else Modifier,
                         )
                     }
-                    BasicTextField(
-                        value = value,
+                    if (conversation == null) BasicTextField(
+                        value = shown,
                         onValueChange = onValueChange,
                         readOnly = dictation != null,
                         textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
@@ -157,10 +177,20 @@ fun Composer(
                                     true
                                 } else false
                             },
-                    )
+                    ) else if (shown.text.isNotEmpty()) {
+                        Text(
+                            shown.text,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 6,
+                            modifier = Modifier.semantics { contentDescription = "Transcripción" },
+                        )
+                    }
                 }
-                AnimatedVisibility(dictation != null || (value.text.isEmpty() && !running)) {
-                    if (dictation != null) {
+                AnimatedVisibility(conversation != null || dictation != null || (value.text.isEmpty() && !running)) {
+                    if (conversation != null) {
+                        ConversationButton(conversation, onEndConversation)
+                    } else if (dictation != null) {
                         DictationButton(dictation, onFinishDictation)
                     } else {
                         IconButton(onClick = onVoice) {
@@ -168,7 +198,8 @@ fun Composer(
                         }
                     }
                 }
-                FilledIconButton(
+                // In conversation mode sending is automatic; only "stop" is offered while the agent works.
+                if (conversation == null || running) FilledIconButton(
                     onClick = if (running) onStop else onSend,
                     enabled = running || canSend,
                     colors = if (running) {
@@ -186,6 +217,23 @@ fun Composer(
                 }
             }
         }
+    }
+}
+
+/** Headset that replaces the microphone in conversation mode; pulses while listening, ends the mode when tapped. */
+@Composable
+private fun ConversationButton(state: ConversationMode.State, onEnd: () -> Unit) {
+    val pulse by rememberInfiniteTransition(label = "headset").animateFloat(
+        initialValue = 1f, targetValue = 1.18f, label = "scale",
+        animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
+    )
+    IconButton(onClick = onEnd) {
+        Icon(
+            Icons.Rounded.Headset,
+            contentDescription = "Terminar modo conversación",
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.scale(if (state.phase == ConversationMode.Phase.LISTENING) pulse else 1f),
+        )
     }
 }
 
