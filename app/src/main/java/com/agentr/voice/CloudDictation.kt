@@ -132,6 +132,7 @@ class CloudDictation(private val graph: AppGraph, private val engine: VoiceEngin
                     _level.value = ((db + 50f) / 40f).coerceIn(0f, 1f)
                     elapsedMs += n * 1000L / BYTES_PER_SECOND
                     if (db > SPEECH_DBFS) VoiceTrace.markSpeech()
+                    VoiceTrace.voiceActivity(db > SPEECH_DBFS)
                     onChunk(chunk, db > SPEECH_DBFS)
                 }
             } finally {
@@ -261,9 +262,19 @@ class CloudDictation(private val graph: AppGraph, private val engine: VoiceEngin
         val events = Channel<WsEvent>(Channel.UNLIMITED)
         val client = graph.http.newBuilder().readTimeout(0, TimeUnit.MILLISECONDS).build()
         val ws = client.newWebSocket(request, object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) { events.trySend(WsEvent.Open) }
-            override fun onMessage(webSocket: WebSocket, text: String) { events.trySend(WsEvent.Message(text)) }
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                VoiceTrace.raw("OPEN ${response.code} ${response.headers.joinToString("; ") { "${it.first}=${it.second}" }.take(400)}")
+                events.trySend(WsEvent.Open)
+            }
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                VoiceTrace.raw("TEXT $text")
+                events.trySend(WsEvent.Message(text))
+            }
+            override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) {
+                VoiceTrace.raw("BINARY ${bytes.size} bytes: ${bytes.hex().take(200)}")
+            }
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                VoiceTrace.raw("CLOSING $code $reason")
                 webSocket.close(1000, null)
                 events.trySend(WsEvent.Closed)
             }

@@ -41,6 +41,33 @@ object VoiceTrace {
         lines.append('\n')
     }
 
+    private val rawFile get() = File(Environment.getExternalStorageDirectory(), "Download/agentr-claude-ws.log")
+
+    /**
+     * Every frame received from Claude's voice WebSocket, untruncated, to Download/agentr-claude-ws.log. Also
+     * the moments the microphone hears speech start or stop (by volume), so pauses can be lined up with frames.
+     */
+    fun raw(line: String) {
+        val now = System.currentTimeMillis()
+        val text = "${clock.format(Date(now))}  ${line.replace('\n', ' ')}\n"
+        io.execute { runCatching { rawFile.appendText(text) } }
+    }
+
+    @Volatile private var speechOn = false
+    @Volatile private var lastSpeechAt = 0L
+
+    /** Volume-based voice activity, logged to the raw file only when it changes (with 300 ms of hysteresis). */
+    fun voiceActivity(speech: Boolean) {
+        val now = System.currentTimeMillis()
+        if (speech) {
+            lastSpeechAt = now
+            if (!speechOn) { speechOn = true; raw("--- VOZ (micrófono) empieza") }
+        } else if (speechOn && now - lastSpeechAt > 300) {
+            speechOn = false
+            raw("--- SILENCIO (micrófono) desde hace 300 ms")
+        }
+    }
+
     /** Speech chunk (100 ms) above the volume threshold: only the last one matters, so it is not logged per chunk. */
     @Synchronized fun markSpeech() {
         if (turnStart == 0L) return
