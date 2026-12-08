@@ -146,11 +146,14 @@ open class VoiceInputActivity : ComponentActivity() {
             androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
+        overlayActivity = true
+        ConversationMode.overlayVisible.value = true
         setContent { AgentrTheme { ConversationSheet() } }
-        // The overlay covers the first listening and a brief "Pensando…": then the agent may work on other apps.
+        // The overlay stays for the whole conversation (questions, answers, background commands) and only gets out
+        // of the way when the mode ends or the agent starts using the screen (tapping, opening apps…).
         lifecycleScope.launch {
-            ConversationMode.state.first { it == null || it.phase != ConversationMode.Phase.LISTENING }
-            if (ConversationMode.state.value != null) kotlinx.coroutines.delay(900)
+            kotlinx.coroutines.flow.combine(ConversationMode.state, ConversationMode.usingScreen) { s, screen -> s == null || screen }
+                .first { it }
             finish()
         }
         return true
@@ -334,11 +337,15 @@ open class VoiceInputActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        if (overlayActivity) ConversationMode.overlayVisible.value = false
         // Leaving the screen cancels the capture; the bubble stays available.
         if (!isChangingConfigurations && !awaitingResult) finish()
     }
 
+    private var overlayActivity = false
+
     override fun onDestroy() {
+        if (overlayActivity) ConversationMode.overlayVisible.value = false
         recognizer?.destroy()
         recognizer = null
         cloudJob?.cancel()

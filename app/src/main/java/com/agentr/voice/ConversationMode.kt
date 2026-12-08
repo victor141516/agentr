@@ -43,6 +43,32 @@ object ConversationMode {
 
     private val _state = MutableStateFlow<State?>(null)
     val state: StateFlow<State?> = _state.asStateFlow()
+    /**
+     * Tools that read or change what is on screen (UI control, screenshots, opening apps, intents, dialogs…).
+     * When the agent calls one, the full-screen assistant overlay gets out of the way and the bubble takes over.
+     */
+    private val SCREEN_TOOLS = setOf(
+        "read_screen", "find_elements", "take_screenshot", "ocr_screen", "tap", "long_press", "double_tap", "type_text",
+        "swipe", "scroll", "press_key", "wait", "get_current_app", "launch_app", "open_url", "start_intent", "open_settings",
+        "share_text", "compose_email", "whatsapp_message", "make_call", "show_alarms", "uninstall_app", "ask_user",
+    )
+
+    /** True from the moment the agent uses a screen tool in this mode until the mode ends. */
+    val usingScreen = MutableStateFlow(false)
+
+    /** The full-screen assistant overlay is on screen (set by the activity). */
+    val overlayVisible = MutableStateFlow(false)
+
+    fun isScreenTool(name: String) = name in SCREEN_TOOLS
+
+    /** Before a screen tool runs: make sure the overlay is gone so the agent sees and touches the real app. */
+    suspend fun awaitScreenFree(toolName: String) {
+        if (toolName !in SCREEN_TOOLS || !overlayVisible.value) return
+        usingScreen.value = true
+        kotlinx.coroutines.withTimeoutOrNull(3_000) { overlayVisible.first { !it } }
+        delay(350) // window close animation
+    }
+
     /** Microphone level 0..1 while listening (for visuals). */
     val level = MutableStateFlow(0f)
     /** Last reason the mode ended, for a snackbar (consumed by the UI). */
@@ -72,6 +98,7 @@ object ConversationMode {
 
     fun start(context: Context, graph: AppGraph, conversationId: String) {
         stop(null)
+        usingScreen.value = false
         _state.value = State(conversationId, Phase.LISTENING)
         ConversationService.start(context)
         job = graph.scope.launch {
@@ -103,6 +130,7 @@ object ConversationMode {
 
     private fun finish(reason: String?) {
         ReadAloud.stop()
+        usingScreen.value = false
         _state.value = null
         lastEnd.value = reason
     }
@@ -150,6 +178,11 @@ object ConversationMode {
                     val msgs = c?.messages.orEmpty()
                     val lastUser = msgs.indexOfLast { it.role == Role.USER }
                     msgs.drop(lastUser + 1)
+                        .also { list ->
+                            if (list.any { m -> m.role == Role.ASSISTANT && m.parts.any { it is Part.ToolCall && it.name in SCREEN_TOOLS } }) {
+                                usingScreen.value = true
+                            }
+                        }
                         .filter { m -> m.role == Role.ASSISTANT && m.id !in spoken && m.parts.any { it is Part.ToolCall } }
                         .forEach { m ->
                             spoken += m.id

@@ -307,6 +307,7 @@ class AgentManager(private val graph: AppGraph) {
                 val toolMessageId = UUID.randomUUID().toString()
                 val results = mutableListOf<Part.ToolResult>()
                 for (call in calls) {
+                    com.agentr.voice.ConversationMode.awaitScreenFree(call.name)
                     com.agentr.voice.VoiceTrace.mark("tool_start", call.name)
                     results += executeTool(id, call, settings)
                     com.agentr.voice.VoiceTrace.mark("tool_end", call.name)

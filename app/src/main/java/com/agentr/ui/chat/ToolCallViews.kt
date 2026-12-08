@@ -56,6 +56,10 @@ import com.agentr.ui.components.categoryIcon
 import com.agentr.ui.components.prettyJson
 import com.agentr.ui.components.toolDisplay
 import com.agentr.tools.interaction.AskUserTool
+import com.agentr.tools.shell.ShellJobs
+import androidx.compose.material.icons.rounded.Autorenew
+import androidx.compose.animation.core.animateFloat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 private const val RESULT_PREVIEW_CHARS = 600
 
@@ -150,7 +154,7 @@ private fun ToolCallRow(item: ToolCallUi, running: Boolean, initiallyExpanded: B
                 }
             }
             Spacer(Modifier.width(8.dp))
-            ToolStatusIndicator(result, running)
+            ToolStatusIndicator(call, result, running)
             Icon(
                 Icons.Rounded.ExpandMore,
                 contentDescription = null,
@@ -165,9 +169,26 @@ private fun ToolCallRow(item: ToolCallUi, running: Boolean, initiallyExpanded: B
 }
 
 @Composable
-private fun ToolStatusIndicator(result: Part.ToolResult?, running: Boolean) {
+private fun ToolStatusIndicator(call: Part.ToolCall, result: Part.ToolResult?, running: Boolean) {
     val colors = MaterialTheme.colorScheme
+    // run_shell that went to the background: follow its job until it ends.
+    val jobId = remember(result?.content) {
+        result?.takeIf { call.name == "run_shell" }?.content
+            ?.takeIf { it.startsWith("Started job") || it.startsWith("Still running") }
+            ?.let { Regex("\\b(j\\d+)\\b").find(it.lineSequence().first())?.groupValues?.get(1) }
+    }
+    val version by ShellJobs.changes.collectAsStateWithLifecycle()
+    val job = remember(jobId, version) { jobId?.let { ShellJobs.get(it) } }
     Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+        if (job != null) {
+            when {
+                !job.done -> BackgroundIcon()
+                job.killed -> StatusIcon(Icons.Rounded.Cancel, "Detenido", colors.outline)
+                job.exitCode == 0 -> StatusIcon(Icons.Rounded.CheckCircle, "Terminado", colors.primary)
+                else -> StatusIcon(Icons.Rounded.ErrorOutline, "Terminó con código ${job.exitCode}", colors.error)
+            }
+            return@Box
+        }
         if (result == null) {
             if (running) {
                 CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
@@ -183,6 +204,21 @@ private fun ToolStatusIndicator(result: Part.ToolResult?, running: Boolean) {
             else -> StatusIcon(Icons.Rounded.CheckCircle, "Hecho", colors.primary)
         }
     }
+}
+
+/** Rotating arrows: a command still running in the background. */
+@Composable
+private fun BackgroundIcon() {
+    val angle by androidx.compose.animation.core.rememberInfiniteTransition(label = "bg").animateFloat(
+        0f, 360f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1600, easing = androidx.compose.animation.core.LinearEasing)),
+        label = "angle",
+    )
+    Icon(
+        Icons.Rounded.Autorenew,
+        contentDescription = "En segundo plano",
+        tint = MaterialTheme.colorScheme.tertiary,
+        modifier = Modifier.size(20.dp).rotate(angle),
+    )
 }
 
 @Composable

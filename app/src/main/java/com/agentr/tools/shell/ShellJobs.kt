@@ -77,6 +77,9 @@ internal object ShellJobs {
 
     fun get(id: String): ShellJob? = jobs[id.trim()]
 
+    /** Bumped whenever a job starts or ends, so the UI can refresh running/finished indicators. */
+    val changes = kotlinx.coroutines.flow.MutableStateFlow(0)
+
     fun all(): List<ShellJob> = jobs.values.sortedBy { it.startedAt }
 
     /** Finished jobs of [conversationId] the agent has not seen yet. */
@@ -94,6 +97,7 @@ internal object ShellJobs {
         val dir = File(context.cacheDir, "shell-jobs").apply { mkdirs() }
         val job = ShellJob(id, command, shell, process, File(dir, "$id.log"), conversationId)
         jobs[id] = job
+        changes.value += 1
         scope.launch {
             runCatching {
                 job.logFile.bufferedWriter().use { log ->
@@ -119,6 +123,7 @@ internal object ShellJobs {
             delay(200) // let the readers drain the pipes
             job.endedAt = System.currentTimeMillis()
             job.exitCode = code
+            changes.value += 1
             runCatching { shell.exec("rm -f ${q(job.pidFile)}", 5_000) }
         }
         return job
