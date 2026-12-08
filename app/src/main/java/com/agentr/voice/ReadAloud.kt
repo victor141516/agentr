@@ -31,7 +31,7 @@ object ReadAloud {
         ready = deferred
         val engine = TextToSpeech(context.applicationContext) { status -> deferred.complete(status == TextToSpeech.SUCCESS) }
         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(id: String) {}
+            override fun onStart(id: String) { if (id.endsWith("#0")) VoiceTrace.mark("tts_playing") }
             override fun onDone(id: String) { if (id == lastUtterance) _speaking.value = null }
             @Deprecated("Deprecated in Java")
             override fun onError(id: String) { if (id == lastUtterance) _speaking.value = null }

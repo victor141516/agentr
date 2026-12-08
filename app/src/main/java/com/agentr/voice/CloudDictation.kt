@@ -119,6 +119,7 @@ class CloudDictation(private val graph: AppGraph, private val engine: VoiceEngin
             }
             try {
                 record.startRecording()
+                VoiceTrace.mark("mic_recording")
                 _phase.value = Phase.LISTENING
                 val buffer = ByteArray(CHUNK_BYTES)
                 var elapsedMs = 0L
@@ -130,6 +131,7 @@ class CloudDictation(private val graph: AppGraph, private val engine: VoiceEngin
                     val db = dbfs(chunk)
                     _level.value = ((db + 50f) / 40f).coerceIn(0f, 1f)
                     elapsedMs += n * 1000L / BYTES_PER_SECOND
+                    if (db > SPEECH_DBFS) VoiceTrace.markSpeech()
                     onChunk(chunk, db > SPEECH_DBFS)
                 }
             } finally {
@@ -272,7 +274,7 @@ class CloudDictation(private val graph: AppGraph, private val engine: VoiceEngin
         })
         val first = withTimeoutOrNull(CONNECT_TIMEOUT_MS) { events.receive() }
         when (first) {
-            WsEvent.Open -> return Socket(ws, events, conversationEngine)
+            WsEvent.Open -> { VoiceTrace.mark("ws_open"); return Socket(ws, events, conversationEngine) }
             is WsEvent.Failed -> {
                 val status = first.response?.code
                 val body = runCatching { first.response?.body?.string() }.getOrNull().orEmpty()
@@ -334,6 +336,7 @@ class CloudDictation(private val graph: AppGraph, private val engine: VoiceEngin
                         fun str(key: String) = (msg[key] as? JsonPrimitive)?.contentOrNull
                         when (str("type")) {
                             "TranscriptText" -> {
+                                VoiceTrace.mark("interim", str("data").orEmpty())
                                 if (closeSent) noData?.cancel()
                                 transcript.interim(str("data").orEmpty())
                                 _partial.value = transcript.text
@@ -341,6 +344,7 @@ class CloudDictation(private val graph: AppGraph, private val engine: VoiceEngin
                             "TranscriptEndpoint" -> {
                                 transcript.endpoint()
                                 _partial.value = transcript.text
+                                VoiceTrace.mark("endpoint", transcript.text)
                                 if (!closeSent && transcript.text.isNotBlank()) _phraseEnds.value += 1
                                 if (closeSent) finished.complete(Unit)
                             }
@@ -373,6 +377,7 @@ class CloudDictation(private val graph: AppGraph, private val engine: VoiceEngin
             keepAlive.cancel()
             if (skipFinalize) {
                 transcript.endpoint()
+                VoiceTrace.mark("transcript_final", "sin esperar al servidor")
                 return@coroutineScope transcript.text
             }
             _phase.value = Phase.TRANSCRIBING
@@ -386,6 +391,7 @@ class CloudDictation(private val graph: AppGraph, private val engine: VoiceEngin
             withTimeoutOrNull(FINALIZE_SAFETY_MS) { finished.await() }
             transcript.endpoint()
             val text = transcript.text
+            VoiceTrace.mark("transcript_final", "tras cerrar el stream")
             serverError?.let { if (text.isBlank()) throw DictationException("El dictado de Claude falló: $it") }
             text
         } finally {

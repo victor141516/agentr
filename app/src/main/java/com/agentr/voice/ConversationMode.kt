@@ -109,8 +109,10 @@ object ConversationMode {
                 continue
             }
             set(conversationId, Phase.LISTENING)
+            VoiceTrace.newTurn("motor: ${pickEngine(graph).label}")
             beep()
             val heard = listenOrJob(context, graph, conversationId)?.trim() ?: continue
+            VoiceTrace.mark("heard", heard)
             if (heard.isBlank()) {
                 if (++emptyRounds >= MAX_EMPTY_ROUNDS) { finish("Modo conversación terminado por inactividad"); return }
                 continue
@@ -120,21 +122,27 @@ object ConversationMode {
 
             // 2-3. Send, wait for the agent and read the answer.
             runTurn(context, graph, conversationId, heard, shown = heard)
+            VoiceTrace.endTurn()
         }
     }
 
     private suspend fun runTurn(context: Context, graph: AppGraph, conversationId: String, message: String, shown: String) {
         set(conversationId, Phase.THINKING, shown)
         if (graph.agent.runs.value[conversationId] != null) graph.agent.runs.first { it[conversationId] == null }
+        VoiceTrace.mark("send")
         graph.agent.send(conversationId, message)
         graph.agent.runs.first { it[conversationId] != null }
+        VoiceTrace.mark("agent_start")
         graph.agent.runs.first { it[conversationId] == null }
+        VoiceTrace.mark("agent_end")
         val answer = lastAnswer(graph, conversationId)
         if (answer.isNotBlank()) {
             set(conversationId, Phase.SPEAKING)
             val key = "conv-${System.currentTimeMillis()}"
+            VoiceTrace.mark("tts_request", "${answer.length} caracteres")
             ReadAloud.speak(context, key, answer, graph.settings.current.ttsVoice, graph.settings.current.ttsRatePercent)
             ReadAloud.speaking.first { it != key }
+            VoiceTrace.mark("tts_done")
         }
     }
 
@@ -225,8 +233,8 @@ object ConversationMode {
                     if (dictation.level.value > SPEECH_LEVEL) { lastActivity = now; heardSpeech = true }
                     _state.value?.let { if (it.phase == Phase.LISTENING) _state.value = it.copy(partial = partial) }
                     // Claude confirms the phrase after a pause (TranscriptEndpoint): send right away.
-                    if (useEndpoint && dictation.phraseEnds.value > 0 && dictation.partial.value.isNotBlank()) { dictation.finishNow(); break }
-                    if (heardSpeech && now - lastActivity > silenceEnd) { dictation.stop(); break }
+                    if (useEndpoint && dictation.phraseEnds.value > 0 && dictation.partial.value.isNotBlank()) { VoiceTrace.mark("stop", "fin de frase de Claude"); dictation.finishNow(); break }
+                    if (heardSpeech && now - lastActivity > silenceEnd) { VoiceTrace.mark("stop", "silencio por volumen"); dictation.stop(); break }
                     if (!heardSpeech && now - started > NO_SPEECH_MS) { dictation.stop(); break }
                 }
             }

@@ -307,7 +307,9 @@ class AgentManager(private val graph: AppGraph) {
                 val toolMessageId = UUID.randomUUID().toString()
                 val results = mutableListOf<Part.ToolResult>()
                 for (call in calls) {
+                    com.agentr.voice.VoiceTrace.mark("tool_start", call.name)
                     results += executeTool(id, call, settings)
+                    com.agentr.voice.VoiceTrace.mark("tool_end", call.name)
                     val msg = ChatMessage(toolMessageId, Role.TOOL, results.toList(), System.currentTimeMillis())
                     graph.conversations.update(id) { c ->
                         if (c.messages.any { it.id == toolMessageId }) c.copy(messages = c.messages.map { if (it.id == toolMessageId) msg else it })
@@ -388,13 +390,17 @@ class AgentManager(private val graph: AppGraph) {
             }
             try {
                 var result: LlmEvent.Completed? = null
+                var firstToken = true
+                com.agentr.voice.VoiceTrace.mark("llm_request")
                 provider.stream(request).collect { ev ->
+                    if (firstToken) { firstToken = false; com.agentr.voice.VoiceTrace.mark("llm_first_token") }
                     when (ev) {
                         is LlmEvent.TextDelta -> { draft.append(ev.text); push() }
                         is LlmEvent.ReasoningDelta -> { reasoning.append(ev.text); push() }
                         is LlmEvent.Completed -> result = ev
                     }
                 }
+                com.agentr.voice.VoiceTrace.mark("llm_done")
                 push(force = true)
                 return result ?: throw LlmException("La respuesta terminó antes de completarse", retryable = true)
             } catch (e: LlmException) {
