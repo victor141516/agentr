@@ -94,6 +94,7 @@ internal fun CalloutWindow() {
     val ui = AgentOverlay.ui.value ?: return
     val dragging = AgentOverlay.dragging.value
     val showInfo = AgentOverlay.showInfo.value
+    val dockRight = AgentOverlay.dockRight.value
     val run = ui.run
     val approval = run?.pendingApproval
     val question = run?.pendingQuestion
@@ -111,17 +112,19 @@ internal fun CalloutWindow() {
 
     // Fixed minimum height = the bubble's, so a one-line callout is centred on it and taller ones grow downwards.
     Box(
-        contentAlignment = Alignment.CenterEnd,
+        contentAlignment = if (dockRight) Alignment.CenterEnd else Alignment.CenterStart,
         modifier = Modifier.padding(vertical = AgentOverlay.WINDOW_PADDING_DP.dp).heightIn(min = AgentOverlay.BUBBLE_DP.dp),
     ) {
+        val edge = if (dockRight) Alignment.End else Alignment.Start
         AnimatedVisibility(
             visible = visible,
-            enter = fadeIn() + expandHorizontally(expandFrom = Alignment.End),
-            exit = if (dragging) ExitTransition.None else fadeOut() + shrinkHorizontally(shrinkTowards = Alignment.End),
+            enter = fadeIn() + expandHorizontally(expandFrom = edge),
+            exit = if (dragging) ExitTransition.None else fadeOut() + shrinkHorizontally(shrinkTowards = edge),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (!dockRight) Spacer(Modifier.width(8.dp))
                 Callout(ui)
-                Spacer(Modifier.width(8.dp))
+                if (dockRight) Spacer(Modifier.width(8.dp))
             }
         }
     }

@@ -57,10 +57,10 @@ internal sealed interface Outcome {
 /**
  * Floating bubble over other apps. It appears when the agent starts working, shows a short callout
  * explaining each step, and stays afterwards: tapping it dictates a voice message for the same
- * conversation. The bubble has a fixed size and place (right edge); the callout lives in its own window next
- * to it, so a long text never resizes or moves the bubble. Dragging it reveals two drop targets: ✕ hides the
- * bubble until the next run and ⓘ toggles the informative callouts (questions and approvals always show).
- * On release it snaps back to its place.
+ * conversation. The bubble has a fixed size and its own window; the callout lives in another window placed
+ * next to it (towards the screen centre), so a long text never resizes or moves the bubble. Drag it anywhere:
+ * on release it docks to the nearest side edge and remembers the spot. While dragging, two drop targets appear:
+ * ✕ hides the bubble until the next run and ⓘ toggles the informative callouts (questions always show).
  *
  * Hosted by the accessibility service (no extra permission) or, without it, as an app overlay
  * ("Mostrar sobre otras apps"). Hidden while Agentr itself is on screen. Main thread only.
@@ -137,7 +137,7 @@ object AgentOverlay {
 
     fun start(graph: AppGraph) {
         this.graph = graph
-        dockRight.value = true
+        dockRight.value = prefs().getBoolean(KEY_RIGHT, true)
         scope.launch {
             graph.settings.settings.map { it.overlayShowInfo }.distinctUntilChanged().collect { showInfo.value = it }
         }
@@ -307,20 +307,29 @@ object AgentOverlay {
     /** Width (= height) of the bubble window: the bubble plus its padding. */
     private fun bubbleWindowPx() = dp(AgentOverlay.BUBBLE_DP) + 2 * dp(WINDOW_PADDING_DP)
 
-    /** Fixed resting place of the bubble (right edge, a third down), in TOP|START coordinates. */
-    private fun restX(h: Host) = h.windowManager.currentWindowMetrics.bounds.width() - dp(EDGE_MARGIN_DP) - bubbleWindowPx()
+    /** Resting place of the bubble (saved side and height), in TOP|START coordinates. */
+    private fun restX(h: Host, right: Boolean) =
+        if (right) h.windowManager.currentWindowMetrics.bounds.width() - dp(EDGE_MARGIN_DP) - bubbleWindowPx() else dp(EDGE_MARGIN_DP)
     private fun restY(h: Host) =
-        (h.windowManager.currentWindowMetrics.bounds.height() * REST_Y_FRACTION).roundToInt().coerceIn(minY(h), maxY(h))
+        prefs().getInt(KEY_Y, (h.windowManager.currentWindowMetrics.bounds.height() * REST_Y_FRACTION).roundToInt())
+            .coerceIn(minY(h), maxY(h))
 
-    /** Puts the bubble at its fixed place and the callout to its left, top-aligned with it. */
+    /** Puts the bubble at its resting place and the callout beside it, towards the centre. */
     private fun placeAtRest(h: Host) {
+        val right = prefs().getBoolean(KEY_RIGHT, true)
         bubbleParams.gravity = Gravity.TOP or Gravity.START
-        bubbleParams.x = restX(h)
+        bubbleParams.x = restX(h, right)
         bubbleParams.y = restY(h)
-        calloutParams.gravity = Gravity.TOP or Gravity.END
+        placeCallout(right, bubbleParams.y)
+    }
+
+    /** The callout window hangs off the side of the bubble facing the screen centre, top-aligned with it. */
+    private fun placeCallout(right: Boolean, y: Int) {
+        dockRight.value = right
+        calloutParams.gravity = Gravity.TOP or if (right) Gravity.END else Gravity.START
         calloutParams.x = dp(EDGE_MARGIN_DP) + bubbleWindowPx() - dp(WINDOW_PADDING_DP)
-        calloutParams.y = restY(h)
-        dockRight.value = true
+        calloutParams.y = y
+        callout?.let { v -> runCatching { host?.windowManager?.updateViewLayout(v, calloutParams) } }
     }
 
     internal fun onTouchDown(rawX: Float, rawY: Float, localX: Float, localY: Float) {
@@ -370,11 +379,15 @@ object AgentOverlay {
             showInfo.value = show
             graph.scope.launch { graph.settings.update { it.copy(overlayShowInfo = show) } }
         }
-        // Always back to the fixed place, with a short glide.
+        // Dock to the nearest side edge where it was dropped, and remember the spot.
+        val screen = h.windowManager.currentWindowMetrics.bounds
+        val right = bubbleParams.x + bubbleWindowPx() / 2f > screen.width() / 2f
         val fromX = bubbleParams.x
         val fromY = bubbleParams.y
-        val toX = restX(h)
-        val toY = restY(h)
+        val toX = restX(h, right)
+        val toY = bubbleParams.y.coerceIn(minY(h), maxY(h))
+        prefs().edit().putBoolean(KEY_RIGHT, right).putInt(KEY_Y, toY).apply()
+        placeCallout(right, toY)
         snapBack?.cancel()
         snapBack = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 220
@@ -510,4 +523,8 @@ object AgentOverlay {
     }
 
     private fun dp(value: Int): Int = (value * graph.app.resources.displayMetrics.density).roundToInt()
+
+    private fun prefs() = graph.app.getSharedPreferences("agent_overlay", Context.MODE_PRIVATE)
+    private const val KEY_RIGHT = "dock_right"
+    private const val KEY_Y = "y"
 }
