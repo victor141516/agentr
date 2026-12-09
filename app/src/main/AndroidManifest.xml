@@ -58,6 +58,11 @@
         android:usesCleartextTraffic="true"
         tools:targetApi="36">
 
+        <!-- Ask Play services to download the OCR model at install time (unbundled ML Kit). -->
+        <meta-data
+            android:name="com.google.mlkit.vision.DEPENDENCIES"
+            android:value="ocr" />
+
         <!-- Full-screen assistant (conversation mode). Android lists Agentr as an assistant app; the assist gesture
              and the floating bubble open it. -->
         <activity

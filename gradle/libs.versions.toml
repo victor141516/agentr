@@ -13,7 +13,7 @@ datastore = "1.1.7"
 splashscreen = "1.0.1"
 work = "2.11.2"
 shizuku = "13.1.5"
-mlkitText = "16.0.1"
+mlkitText = "19.0.1"
 browser = "1.9.0"
 mediaCompat = "1.7.1"
 
@@ -41,7 +41,8 @@ kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serializa
 androidx-media = { module = "androidx.media:media", version.ref = "mediaCompat" }
 shizuku-api = { module = "dev.rikka.shizuku:api", version.ref = "shizuku" }
 shizuku-provider = { module = "dev.rikka.shizuku:provider", version.ref = "shizuku" }
-mlkit-text = { module = "com.google.mlkit:text-recognition", version.ref = "mlkitText" }
+# Unbundled: the OCR model is provided by Google Play services instead of shipping ~12 MB inside the APK.
+mlkit-text = { module = "com.google.android.gms:play-services-mlkit-text-recognition", version.ref = "mlkitText" }
 junit = { module = "junit:junit", version = "4.13.2" }
 
 [plugins]

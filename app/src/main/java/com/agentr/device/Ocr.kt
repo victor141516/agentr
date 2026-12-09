@@ -13,7 +13,10 @@ import kotlin.coroutines.resumeWithException
 /** One recognised line; [bounds] are in the pixel space of the analysed bitmap. */
 data class OcrLine(val text: String, val bounds: Rect)
 
-/** On-device Latin text recognition (ML Kit, bundled model). */
+/**
+ * On-device Latin text recognition (ML Kit, unbundled: the model comes from Google Play services, requested at
+ * install time; until it is downloaded, recognition fails and callers report it).
+ */
 object Ocr {
     private val recognizer: TextRecognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
 

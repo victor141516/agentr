@@ -15,6 +15,8 @@ android {
         // Only 64-bit ARM: every Android 12+ phone this targets is arm64; drops the ML Kit OCR builds for
         // 32-bit ARM and for the x86 emulator (~28 MB).
         ndk { abiFilters += "arm64-v8a" }
+        // The UI is Spanish: keep library strings only for Spanish and the English fallback.
+        androidResources { localeFilters += listOf("es", "en") }
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
@@ -42,7 +44,14 @@ android {
     }
 
     packaging {
-        resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        resources.excludes += listOf(
+            "/META-INF/{AL2.0,LGPL2.1}",
+            "/META-INF/**/LICENSE*",
+            "/META-INF/*.version",
+            "/META-INF/*.kotlin_module",
+            "DebugProbesKt.bin",
+            "kotlin-tooling-metadata.json",
+        )
     }
 }
 
