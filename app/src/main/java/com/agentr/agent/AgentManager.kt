@@ -309,7 +309,10 @@ class AgentManager(private val graph: AppGraph) {
                 for (call in calls) {
                     com.agentr.voice.ConversationMode.awaitScreenFree(call.name)
                     com.agentr.voice.VoiceTrace.mark("tool_start", call.name)
-                    results += executeTool(id, call, settings)
+                    val screenProblem = com.agentr.device.ScreenGuard.prepare(graph.app, call.name)
+                    results += if (screenProblem != null) {
+                        Part.ToolResult(call.id, call.name, screenProblem, isError = true, status = ToolStatus.ERROR)
+                    } else executeTool(id, call, settings)
                     com.agentr.voice.VoiceTrace.mark("tool_end", call.name)
                     val msg = ChatMessage(toolMessageId, Role.TOOL, results.toList(), System.currentTimeMillis())
                     graph.conversations.update(id) { c ->

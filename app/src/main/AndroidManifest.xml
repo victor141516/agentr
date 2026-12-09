@@ -119,6 +119,19 @@
                 android:value="Runs the on-device AI agent while it operates other apps on the user's behalf" />
         </service>
 
+        <!-- Android Auto: Agentr appears as a media app whose single item starts the conversation mode. -->
+        <service
+            android:name=".car.CarAssistantService"
+            android:exported="true"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.media.browse.MediaBrowserService" />
+            </intent-filter>
+        </service>
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+
         <service
             android:name=".voice.ConversationService"
             android:exported="false"
