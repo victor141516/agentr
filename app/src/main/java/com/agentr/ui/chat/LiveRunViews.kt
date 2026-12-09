@@ -113,9 +113,26 @@ fun LiveRunBlock(
 
 @Composable
 private fun RunStatusLine(run: LiveRun) {
-    val elapsed by produceState(System.currentTimeMillis() - run.startedAt, run.startedAt) {
+    val icon: ImageVector = when (run.phase) {
+        RunPhase.THINKING -> Icons.Rounded.Psychology
+        RunPhase.WRITING -> Icons.Rounded.EditNote
+        RunPhase.TOOL -> categoryIcon(run.activeTool?.let { rememberToolDisplay(it, "{}").category })
+        RunPhase.WAITING_APPROVAL -> Icons.Rounded.Gavel
+        RunPhase.WAITING_ANSWER -> Icons.Rounded.QuestionAnswer
+        RunPhase.COMPACTING -> Icons.Rounded.Compress
+    }
+    StatusLine(icon, run.status, run.startedAt, if (run.step > 0) "paso ${run.step}" else null)
+}
+
+/**
+ * One-line live status: pulsing icon, text and elapsed time (plus an optional suffix). Used for the agent's
+ * current step and for work still running in the background.
+ */
+@Composable
+fun StatusLine(icon: ImageVector, status: String, startedAt: Long, suffix: String? = null, modifier: Modifier = Modifier) {
+    val elapsed by produceState(System.currentTimeMillis() - startedAt, startedAt) {
         while (true) {
-            value = System.currentTimeMillis() - run.startedAt
+            value = System.currentTimeMillis() - startedAt
             delay(1000)
         }
     }
@@ -126,17 +143,9 @@ private fun RunStatusLine(run: LiveRun) {
         animationSpec = infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "pulse",
     )
-    val icon: ImageVector = when (run.phase) {
-        RunPhase.THINKING -> Icons.Rounded.Psychology
-        RunPhase.WRITING -> Icons.Rounded.EditNote
-        RunPhase.TOOL -> categoryIcon(run.activeTool?.let { rememberToolDisplay(it, "{}").category })
-        RunPhase.WAITING_APPROVAL -> Icons.Rounded.Gavel
-        RunPhase.WAITING_ANSWER -> Icons.Rounded.QuestionAnswer
-        RunPhase.COMPACTING -> Icons.Rounded.Compress
-    }
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
+        modifier = modifier
             .heightIn(min = 32.dp)
             .semantics { liveRegion = LiveRegionMode.Polite },
     ) {
@@ -156,7 +165,7 @@ private fun RunStatusLine(run: LiveRun) {
         }
         Spacer(Modifier.width(8.dp))
         AnimatedContent(
-            targetState = run.status,
+            targetState = status,
             transitionSpec = {
                 (fadeIn(tween(220)) + slideInVertically { it / 2 }) togetherWith (fadeOut(tween(120)) + slideOutVertically { -it / 2 })
             },
@@ -175,7 +184,7 @@ private fun RunStatusLine(run: LiveRun) {
         Text(
             text = buildString {
                 append(formatElapsed(elapsed))
-                if (run.step > 0) append(" · paso ").append(run.step)
+                if (suffix != null) append(" · ").append(suffix)
             },
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
