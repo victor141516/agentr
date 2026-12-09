@@ -210,10 +210,14 @@ object ConversationMode {
                         .forEach { m ->
                             spoken += m.id
                             val text = m.parts.filterIsInstance<Part.Text>().joinToString("\n") { it.text }.trim()
-                            if (text.isNotEmpty()) {
+                            // Once the user has interrupted, nothing more of this turn is spoken.
+                            if (text.isNotEmpty() && pendingBargeIn == null) {
                                 VoiceTrace.mark("tts_early", "${text.length} caracteres")
                                 if (ReadAloud.speaking.value != null) ReadAloud.speaking.first { it == null }
-                                ReadAloud.speak(context, "conv-early-${m.id}", text, graph.settings.current.ttsVoice, graph.settings.current.ttsRatePercent)
+                                val key = "conv-early-${m.id}"
+                                ReadAloud.speak(context, key, text, graph.settings.current.ttsVoice, graph.settings.current.ttsRatePercent)
+                                // Listen while it speaks (same barge-in as the final answer), without blocking new text.
+                                graph.scope.launch { listenWhileSpeaking(graph, key)?.let { pendingBargeIn = it } }
                             }
                         }
                 }
@@ -225,7 +229,8 @@ object ConversationMode {
         setReply(lastAnswer(graph, conversationId))
         VoiceTrace.mark("agent_end")
         val answer = lastAnswer(graph, conversationId, skip = spoken)
-        if (answer.isNotBlank()) {
+        // The user interrupted an early sentence: the turn ends here and their phrase is the next turn.
+        if (answer.isNotBlank() && pendingBargeIn == null) {
             // Let the early sentence finish instead of cutting it.
             if (ReadAloud.speaking.value != null) ReadAloud.speaking.first { it == null }
             set(conversationId, Phase.SPEAKING)
@@ -272,7 +277,16 @@ object ConversationMode {
      * becomes the next user turn. Tools already running in the background keep going.
      */
     private suspend fun speakWithBargeIn(graph: AppGraph, conversationId: String, key: String) {
-        if (pickEngine(graph) != VoiceEngine.CLAUDE) { ReadAloud.speaking.first { it != key }; return }
+        listenWhileSpeaking(graph, key)?.let { pendingBargeIn = it }
+    }
+
+    /**
+     * Waits until the speech [key] ends while transcribing the microphone with echo cancellation (Claude only).
+     * Returns the live recording when the user started talking over it (the voice has been stopped), else null.
+     */
+    private suspend fun listenWhileSpeaking(graph: AppGraph, key: String): BargeIn? {
+        if (pickEngine(graph) != VoiceEngine.CLAUDE) { ReadAloud.speaking.first { it != key }; return null }
+        if (ReadAloud.speaking.value != key) return null
         val dictation = CloudDictation(graph, VoiceEngine.CLAUDE, echoCancel = true)
         val result = graph.scope.async { runCatching { dictation.run() }.getOrDefault("") }
         val heard = try {
@@ -281,14 +295,15 @@ object ConversationMode {
         } catch (e: CancellationException) {
             dictation.stop(); result.cancel(); throw e
         }
-        val interrupted = heard.first == key && heard.second.isNotBlank()
-        if (interrupted) {
+        val interrupted = heard.first == key && heard.second.isNotBlank() && _state.value != null
+        return if (interrupted) {
             VoiceTrace.mark("barge_in", heard.second)
             ReadAloud.stop()
-            pendingBargeIn = BargeIn(dictation, result)
+            BargeIn(dictation, result)
         } else {
             dictation.stop()
             result.cancel()
+            null
         }
     }
 
