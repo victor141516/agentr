@@ -140,9 +140,9 @@ fun Composer(
                     if (shown.text.isEmpty()) {
                         Text(
                             text = when {
-                                conversation?.phase == ConversationMode.Phase.LISTENING -> "Te escucho… se envía al terminar la frase"
+                                conversation?.phase == ConversationMode.Phase.LISTENING -> "Te escucho…"
                                 conversation?.phase == ConversationMode.Phase.THINKING -> "Pensando…"
-                                conversation?.phase == ConversationMode.Phase.SPEAKING -> "Respondiendo… toca aquí para interrumpir"
+                                conversation?.phase == ConversationMode.Phase.SPEAKING -> "Respondiendo…"
                                 phase == CloudDictation.Phase.CONNECTING -> "Conectando…"
                                 phase == CloudDictation.Phase.LISTENING -> "Te escucho…"
                                 phase == CloudDictation.Phase.TRANSCRIBING -> "Transcribiendo…"
