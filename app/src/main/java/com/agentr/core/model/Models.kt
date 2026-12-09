@@ -22,6 +22,8 @@ data class Conversation(
      * stubs. Null = nothing trimmed. The UI always shows the full content.
      */
     val trimBeforeId: String? = null,
+    /** Project folder the user approved for this conversation: its AGENTS.md and skills are part of the context. */
+    val workingDirectory: String? = null,
 )
 
 /** SUMMARY messages mark a compaction point: requests replace everything before them with the summary. */

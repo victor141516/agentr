@@ -7,6 +7,7 @@ import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.outlined.Tune
@@ -40,6 +41,7 @@ private object Routes {
     const val PERSONALIZATION = "settings/personalization"
     const val MEMORY = "settings/memory"
     const val ROUTINES = "settings/routines"
+    const val SKILLS = "settings/skills"
     const val APPEARANCE = "settings/appearance"
     const val ADVANCED = "settings/advanced"
     const val ABOUT = "settings/about"
@@ -64,6 +66,7 @@ fun NavGraphBuilder.settingsGraph(nav: NavController) {
     }
     composable(Routes.MEMORY) { MemoryScreen(onBack = dropUnlessResumed { nav.popBackStack() }) }
     composable(Routes.ROUTINES) { RoutinesScreen(onBack = dropUnlessResumed { nav.popBackStack() }) }
+    composable(Routes.SKILLS) { SkillsScreen(onBack = dropUnlessResumed { nav.popBackStack() }) }
     composable(Routes.APPEARANCE) { AppearanceScreen(onBack = dropUnlessResumed { nav.popBackStack() }) }
     composable(Routes.ADVANCED) { AdvancedScreen(onBack = dropUnlessResumed { nav.popBackStack() }) }
     composable(Routes.ABOUT) { AboutScreen(onBack = dropUnlessResumed { nav.popBackStack() }) }
@@ -159,6 +162,14 @@ private fun SettingsRootScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
                 },
                 Palette.Tertiary,
             ) { onOpen(Routes.ROUTINES) }
+        }
+        item {
+            RootEntry(
+                Icons.Outlined.AutoStories,
+                "Skills",
+                "Instrucciones reutilizables para el agente · skills.sh",
+                Palette.Tertiary,
+            ) { onOpen(Routes.SKILLS) }
         }
 
         sectionHeader("Aplicación")

@@ -99,3 +99,11 @@ Objetivo: que el agente pueda "entregar" un archivo al usuario y que este lo abr
 - [x] Mientras está activo, el agente responde breve y sin Markdown (instrucción en el system prompt).
 - [ ] Escuchar mientras habla (barge-in por voz) con cancelación de eco.
 - [x] En modo conversación, las tareas largas van a segundo plano (instrucción) y, al terminar un trabajo, la app lanza un turno automático para que el agente cuente el resultado (también interrumpe la escucha si aún no has hablado).
+
+## 8. Directorio de trabajo y skills
+
+- [x] set_working_directory: pregunta al usuario; si acepta, AGENTS.md (o CLAUDE.md) y las skills del proyecto (.agents/skills, .claude/skills) entran en el prompt en cada paso.
+- [x] Skills globales (filesDir/skills/<nombre>/SKILL.md) en Ajustes › Skills: lista, editar, borrar, crear desde cero.
+- [x] skills.sh: búsqueda (/api/search) e instalación (/api/download) desde Ajustes y con las tools search_skills / install_skill.
+- [x] Formato Agent Skills (agentskills.io): en el prompt solo nombre + descripción + ruta; el agente lee SKILL.md cuando aplica.
+- [ ] AGENTS.md anidados en subcarpetas (ahora solo se avisa al agente de que pueden existir).

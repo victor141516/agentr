@@ -19,7 +19,7 @@ import com.agentr.tools.web.webTools
 class ToolRegistry {
     val all: List<AgentTool> = (
         screenTools() + appTools() + communicationTools() + fileTools() + systemTools() + shellTools() +
-            productivityTools() + notificationTools() + mediaTools() + webTools() + memoryTools() + interactionTools() +
+            productivityTools() + notificationTools() + mediaTools() + webTools() + memoryTools() + interactionTools() + com.agentr.tools.skills.skillTools() +
             conversationTools()
         ).also { tools ->
         val duplicates = tools.groupBy { it.name }.filterValues { it.size > 1 }.keys

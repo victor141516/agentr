@@ -330,6 +330,8 @@ fun ChatScreen(
                     ChatTitle(
                         title = c.title,
                         subtitle = when {
+                            // The working directory is what matters most in a project conversation.
+                            c.workingDirectory != null -> "📁 " + c.workingDirectory.substringAfterLast('/').ifEmpty { c.workingDirectory }
                             method == null -> "Sin cuenta conectada"
                             else -> listOfNotNull(modelInfo?.name ?: modelId, reasoning?.let { "razonamiento ${it.label.lowercase()}" })
                                 .joinToString(" · ")

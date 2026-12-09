@@ -279,9 +279,13 @@ class AgentManager(private val graph: AppGraph) {
                 if (compactor.shouldCompact(id, settings, activeMethod, model)) {
                     compactWithStatus(id, activeMethod, model, settings, ContextCompactor.Mode.AUTO)
                 }
+                // Project (working directory) and global skills, read once per step.
+                val workDir = graph.conversations.get(id)?.workingDirectory
+                val project = workDir?.let { runCatching { com.agentr.skills.Skills.project(graph.app, it) }.getOrNull() }
+                val globalSkills = runCatching { com.agentr.skills.Skills.global(graph.app) }.getOrDefault(emptyList())
                 fun request() = LlmRequest(
                     model = model,
-                    system = SystemPrompt.build(graph, settings, tools),
+                    system = SystemPrompt.build(graph, settings, tools) + SystemPrompt.projectSection(workDir, project, globalSkills),
                     messages = ContextView.build(graph.conversations.get(id) ?: throw CancellationException("Conversación eliminada"), activeMethod),
                     tools = tools.map { ToolSpec(it.name, it.description, it.parameters) },
                     reasoning = graph.models.effectiveReasoning(activeMethod, model, settings.reasoning),

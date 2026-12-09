@@ -13,6 +13,42 @@ import java.util.Locale
 
 object SystemPrompt {
 
+    /**
+     * Working directory, its instructions file and the available skills (global + project). Skills follow the
+     * Agent Skills "progressive disclosure": only name, description and path here; read the SKILL.md when a task
+     * matches. Empty when there is nothing to add.
+     */
+    fun projectSection(
+        workDir: String?,
+        project: com.agentr.skills.Skills.ProjectContext?,
+        globalSkills: List<com.agentr.skills.Skill>,
+    ): String = buildString {
+        if (workDir != null) {
+            appendLine()
+            appendLine()
+            appendLine("## Working directory")
+            appendLine("This conversation works on the project at `$workDir` (approved by the user). Treat relative paths as relative to it; to run commands inside, cd there first. Change it with set_working_directory.")
+            val file = project?.instructionsFile
+            if (file != null && !project.instructions.isNullOrBlank()) {
+                appendLine()
+                appendLine("### Project instructions (${file.substringAfterLast('/')})")
+                appendLine("Follow these instructions from `$file`. More AGENTS.md files may exist in subfolders: the one closest to the files you edit takes precedence.")
+                appendLine()
+                appendLine(project.instructions.trim())
+            }
+        }
+        val skills = project?.skills.orEmpty() + globalSkills.filter { g -> project?.skills.orEmpty().none { it.name == g.name } }
+        if (skills.isNotEmpty()) {
+            appendLine()
+            appendLine("## Skills")
+            appendLine("Reusable instructions for specific tasks. When a task matches a skill's description, read its SKILL.md with read_file before acting and follow it; files it mentions are relative to its folder. Project skills take precedence over global ones with the same name.")
+            skills.forEach { s ->
+                val scope = if (s.source == com.agentr.skills.Skill.Source.PROJECT) "project" else "global"
+                appendLine("- ${s.name} ($scope): ${s.description.ifBlank { "(no description)" }.take(400)} — `${s.path}`")
+            }
+        }
+    }.trimEnd().let { if (it.isEmpty()) "" else "\n$it" }
+
     fun build(graph: AppGraph, settings: AppSettings, tools: List<AgentTool>): String {
         val ctx = graph.app
         val now = ZonedDateTime.now()
