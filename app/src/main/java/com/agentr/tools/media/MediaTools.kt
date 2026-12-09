@@ -141,45 +141,25 @@ private val speak = tool(
     name = "speak",
     title = "Hablar",
     category = MEDIA,
-    description = "Say a text out loud with the phone's text-to-speech voice and wait until it finishes. Use it when the user asks you to speak or read something aloud.",
+    description = "Say something out loud to the user with Agentr's voice (the same voice and settings as read-aloud and " +
+        "conversation mode) and wait until it finishes. ONLY use it when the user explicitly asked for spoken output: e.g. " +
+        "\"avísame en voz alta cuando termines\" (speak once at the end), or \"léeme en voz alta todas tus respuestas en esta " +
+        "conversación\" (then speak each final answer, until they say otherwise). Never use it on your own initiative, and " +
+        "not in voice conversation mode (answers are already read aloud there). Markdown is cleaned before speaking.",
     parameters = schema {
-        string("text", "Text to say", required = true)
-        string("language", "BCP-47 language tag, e.g. es-ES or en-US (default: device language)")
+        string("text", "Text to say, written to be heard (short, no tables or code)", required = true)
+        string("language", "BCP-47 language tag only if it is not Spanish, e.g. en-US (default: the user's configured voice)")
     },
     summary = { a -> "Decir en voz alta: ${a.str("text").orEmpty().ellipsize(60)}" },
 ) { args ->
-    val text = args.reqStr("text").take(TextToSpeech.getMaxSpeechInputLength())
-    val language = args.str("language")?.takeIf { it.isNotBlank() }?.let(Locale::forLanguageTag)
-    withContext(Dispatchers.Main) {
-        val initialized = CompletableDeferred<Boolean>()
-        val tts = TextToSpeech(context) { status -> initialized.complete(status == TextToSpeech.SUCCESS) }
-        try {
-            if (withTimeoutOrNull(10_000) { initialized.await() } != true) fail("Text-to-speech is not available on this device.")
-            if (language != null && tts.setLanguage(language) < TextToSpeech.LANG_AVAILABLE) {
-                fail("The text-to-speech voice does not support '${language.toLanguageTag()}'.")
-            }
-            val done = CompletableDeferred<Boolean>()
-            tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) = Unit
-                override fun onDone(utteranceId: String?) { done.complete(true) }
-                @Deprecated("Deprecated in Java")
-                override fun onError(utteranceId: String?) { done.complete(false) }
-                override fun onError(utteranceId: String?, errorCode: Int) { done.complete(false) }
-            })
-            if (tts.speak(text, TextToSpeech.QUEUE_FLUSH, Bundle(), UUID.randomUUID().toString()) != TextToSpeech.SUCCESS) {
-                fail("Text-to-speech rejected the text.")
-            }
-            val finished = withTimeoutOrNull(30_000L + text.length * 150L) { done.await() }
-            when (finished) {
-                true -> ok("Finished speaking.")
-                false -> fail("Text-to-speech failed while speaking.")
-                null -> ok("Speech is still running after the timeout; stopped it.")
-            }
-        } finally {
-            tts.stop()
-            tts.shutdown()
-        }
+    val text = args.reqStr("text")
+    if (com.agentr.voice.ConversationMode.activeConversationId == conversationId) {
+        return@tool ok("Conversation mode is on: your final answer is already read aloud, so nothing was spoken now.")
     }
+    val language = args.str("language")?.takeIf { it.isNotBlank() }?.let(Locale::forLanguageTag)
+    val spoken = com.agentr.voice.ReadAloud.speakAndWait(context, graph, "tool-$callId", text, language)
+    if (!spoken) fail("Text-to-speech is not available on this device.")
+    ok("Finished speaking.")
 }
 
 // ---- Photos -----------------------------------------------------------------------------------

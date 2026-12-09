@@ -9,6 +9,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import java.util.Locale
 
 /** A voice offered in the settings. */
@@ -54,15 +55,27 @@ object ReadAloud {
             }
     }
 
-    /** Reads [markdown] (cleaned for speech) and marks [key] as speaking; replaces whatever was being read. */
-    suspend fun speak(context: Context, key: String, markdown: String, voiceName: String, ratePercent: Int, preview: Boolean = false) {
-        val engine = engine(context) ?: return
+    /**
+     * Reads [markdown] (cleaned for speech) and marks [key] as speaking; replaces whatever was being read.
+     * Single entry point for every spoken output (read-aloud button, conversation mode, the agent's speak tool), so
+     * a future voice provider only has to be plugged in here. [language] overrides the configured voice.
+     * Returns false when the engine is not available.
+     */
+    suspend fun speak(
+        context: Context, key: String, markdown: String, voiceName: String, ratePercent: Int,
+        preview: Boolean = false, language: Locale? = null,
+    ): Boolean {
+        val engine = engine(context) ?: return false
         val chunks = SpeechText.chunks(if (preview) markdown else SpeechText.clean(markdown))
-        if (chunks.isEmpty()) return
+        if (chunks.isEmpty()) return true
         engine.stop()
         val voice = runCatching { engine.voices.orEmpty() }.getOrDefault(emptySet())
             .firstOrNull { it.name == voiceName && "notInstalled" !in it.features.orEmpty() }
-        if (voice != null) engine.voice = voice else engine.language = Locale("es", "ES")
+        when {
+            language != null -> engine.language = language
+            voice != null -> engine.voice = voice
+            else -> engine.language = Locale("es", "ES")
+        }
         engine.setSpeechRate(ratePercent.coerceIn(50, 250) / 100f)
         _speaking.value = key
         chunks.forEachIndexed { i, chunk ->
@@ -70,6 +83,15 @@ object ReadAloud {
             if (i == chunks.lastIndex) lastUtterance = id
             engine.speak(chunk, if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, Bundle(), id)
         }
+        return true
+    }
+
+    /** Like [speak] with the user's voice settings, and waits until it finishes (or is interrupted). */
+    suspend fun speakAndWait(context: Context, graph: com.agentr.AppGraph, key: String, text: String, language: Locale? = null): Boolean {
+        val s = graph.settings.current
+        if (!speak(context, key, text, s.ttsVoice, s.ttsRatePercent, language = language)) return false
+        speaking.first { it != key }
+        return true
     }
 
     fun stop() {
