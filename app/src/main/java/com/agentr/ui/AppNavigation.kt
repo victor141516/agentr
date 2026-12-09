@@ -16,6 +16,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.collectAsState
+import androidx.navigation.compose.currentBackStackEntryAsState
+import com.agentr.voice.ConversationMode
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -103,6 +108,8 @@ fun AppNavigation(launches: Flow<LaunchRequest>) {
         }
     }
 
+    ConversationModeFocus(nav)
+
     NavHost(
         navController = nav,
         startDestination = start,
@@ -143,6 +150,33 @@ fun AppNavigation(launches: Flow<LaunchRequest>) {
             )
         }
         settingsGraph(nav)
+    }
+}
+
+/**
+ * While Agentr is on screen, the hands-free conversation mode belongs to its chat: coming to the foreground opens
+ * that conversation, and showing anything else (home, settings, another chat) ends the mode, so it never talks or
+ * listens behind the user's back. With the app in the background (bubble, assistant overlay, car) it carries on.
+ */
+@Composable
+private fun ConversationModeFocus(nav: NavHostController) {
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val visible by lifecycle.currentStateFlow.collectAsState()
+    val entry by nav.currentBackStackEntryAsState()
+    val conversation by ConversationMode.state.collectAsStateWithLifecycle()
+    val activeId = conversation?.conversationId
+    val foreground = visible.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+    val shownChat = entry?.takeIf { it.destination.route == Routes.CHAT }?.arguments?.getString("id")
+    // Whether the user has been on the mode's chat since the app came to the foreground (or the mode started).
+    var arrived by remember(activeId) { mutableStateOf(false) }
+    LaunchedEffect(foreground, shownChat, activeId) {
+        if (!foreground) { arrived = false; return@LaunchedEffect }
+        if (activeId == null || entry?.destination?.route == Routes.ONBOARDING) return@LaunchedEffect
+        when {
+            shownChat == activeId -> arrived = true
+            !arrived -> nav.openChat(activeId, voice = false)
+            else -> ConversationMode.stop("Modo conversación terminado al salir de la conversación")
+        }
     }
 }
 
