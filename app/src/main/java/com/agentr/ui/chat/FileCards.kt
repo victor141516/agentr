@@ -43,7 +43,7 @@ import com.agentr.tools.formatBytes
 import java.io.File
 import java.util.Locale
 
-private fun mimeFor(file: File): String {
+internal fun mimeFor(file: File): String {
     val ext = file.extension.lowercase(Locale.ROOT)
     return when (ext) {
         "apk" -> "application/vnd.android.package-archive"
@@ -79,7 +79,7 @@ private fun openFile(context: Context, file: File) {
     }
 }
 
-private fun shareFile(context: Context, file: File) {
+internal fun shareFile(context: Context, file: File) {
     val uri = uriFor(context, file)
     val send = Intent(Intent.ACTION_SEND).apply {
         type = mimeFor(file)
@@ -92,9 +92,21 @@ private fun shareFile(context: Context, file: File) {
 
 /** Cards for files delivered by the agent: tap opens with the right app, long press or the button shares. */
 @Composable
-fun FileCards(paths: List<String>, modifier: Modifier = Modifier) {
+fun FileCards(paths: List<String>, onOpenImage: (String) -> Unit = {}, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        paths.forEach { FileCard(it) }
+        paths.forEach { path ->
+            val file = remember(path) { File(path) }
+            val mime = remember(path) { mimeFor(file) }
+            val exists = remember(path) { file.isFile }
+            // Media is shown inline; everything else (and missing files) keeps the plain card.
+            when {
+                !exists -> FileCard(path)
+                mime.startsWith("image/") -> ImageCard(file, onOpenImage)
+                mime.startsWith("video/") -> VideoCard(file)
+                mime.startsWith("audio/") -> AudioCard(file)
+                else -> FileCard(path)
+            }
+        }
     }
 }
 

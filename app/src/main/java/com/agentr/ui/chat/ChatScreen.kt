@@ -616,7 +616,7 @@ private fun MessageList(
                 is ChatItem.Reasoning -> ReasoningSection(item.text)
                 is ChatItem.Text -> Markdown(item.text)
                 is ChatItem.Images -> ImageStrip(item.paths, onOpenImage)
-                is ChatItem.Files -> FileCards(item.paths)
+                is ChatItem.Files -> FileCards(item.paths, onOpenImage)
                 is ChatItem.Tools -> ToolCallGroup(
                     calls = item.calls,
                     running = running,
