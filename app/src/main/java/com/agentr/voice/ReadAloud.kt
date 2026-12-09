@@ -24,6 +24,9 @@ object ReadAloud {
     private var ready: CompletableDeferred<Boolean>? = null
     private val _speaking = MutableStateFlow<String?>(null)
     val speaking: StateFlow<String?> = _speaking.asStateFlow()
+    /** Text of the last thing read aloud (as spoken), used to recognise its echo in the microphone. */
+    @Volatile var spokenText: String = ""
+        private set
     @Volatile private var lastUtterance: String? = null
 
     private suspend fun engine(context: Context): TextToSpeech? {
@@ -68,6 +71,7 @@ object ReadAloud {
         val engine = engine(context) ?: return false
         val chunks = SpeechText.chunks(if (preview) markdown else SpeechText.clean(markdown))
         if (chunks.isEmpty()) return true
+        spokenText = chunks.joinToString(" ")
         engine.stop()
         val voice = runCatching { engine.voices.orEmpty() }.getOrDefault(emptySet())
             .firstOrNull { it.name == voiceName && "notInstalled" !in it.features.orEmpty() }

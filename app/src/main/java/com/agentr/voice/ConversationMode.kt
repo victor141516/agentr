@@ -165,17 +165,22 @@ object ConversationMode {
             set(conversationId, Phase.LISTENING)
             VoiceTrace.newTurn("motor: ${pickEngine(graph).label}${if (bargeIn != null) " (interrupción por voz)" else ""}")
             if (bargeIn == null) beep()
+            val echoSource = ReadAloud.spokenText
             val heard = (if (bargeIn != null) bargeIn.finish() else listenOrJob(context, graph, conversationId))?.trim() ?: continue
             VoiceTrace.mark("heard", heard)
-            if (heard.isBlank()) {
+            // External speakers: the start of the recording may hold the tail of the agent's own voice.
+            val cleaned = if (AudioRoute.external(context)) EchoFilter.stripEcho(heard, echoSource) else heard
+            if (cleaned != heard) VoiceTrace.mark("echo_stripped", "«$heard» → «$cleaned»")
+            if (heard.isNotBlank() && cleaned.isBlank()) continue // only echo: listen again without counting a silent round
+            if (cleaned.isBlank()) {
                 if (++emptyRounds >= MAX_EMPTY_ROUNDS) { finish("Modo conversación terminado por inactividad"); return }
                 continue
             }
             emptyRounds = 0
-            if (normalizeName(heard).trim(' ', '.', '!', '¡') in STOP_WORDS) { finish("Modo conversación terminado"); return }
+            if (normalizeName(cleaned).trim(' ', '.', '!', '¡') in STOP_WORDS) { finish("Modo conversación terminado"); return }
 
             // 2-3. Send, wait for the agent and read the answer.
-            runTurn(context, graph, conversationId, heard, shown = heard)
+            runTurn(context, graph, conversationId, cleaned, shown = cleaned)
             VoiceTrace.endTurn()
         }
     }
@@ -290,16 +295,24 @@ object ConversationMode {
      * Returns the live recording when the user started talking over it (the voice has been stopped), else null.
      */
     private suspend fun listenWhileSpeaking(graph: AppGraph, key: String): BargeIn? {
-        // Over car or Bluetooth speakers the phone's mic hears the answer itself and no echo canceller can remove
-        // it: no voice barge-in there (tap the bubble, the screen or the car's "next" button to interrupt).
-        if (AudioRoute.external(graph.app)) { ReadAloud.speaking.first { it != key }; return null }
         if (pickEngine(graph) != VoiceEngine.CLAUDE) { ReadAloud.speaking.first { it != key }; return null }
+        // Over car or Bluetooth speakers the phone's echo canceller cannot remove the answer, so the microphone hears
+        // it: words matching what the agent is saying are its echo and do not count as the user talking.
+        val external = AudioRoute.external(graph.app)
+        val spoken = ReadAloud.spokenText
         if (ReadAloud.speaking.value != key) return null
         val dictation = CloudDictation(graph, VoiceEngine.CLAUDE, echoCancel = true)
         val result = graph.scope.async { runCatching { dictation.run() }.getOrDefault("") }
         val heard = try {
+            var echoLogged = ""
             kotlinx.coroutines.flow.combine(ReadAloud.speaking, dictation.partial) { s, p -> s to p }
-                .first { (s, p) -> s != key || p.isNotBlank() }
+                .first { (s, p) ->
+                    if (s != key) return@first true
+                    if (p.isBlank()) return@first false
+                    if (!external || EchoFilter.isUserSpeech(p, spoken)) return@first true
+                    if (p != echoLogged) { echoLogged = p; VoiceTrace.mark("echo_ignored", p) }
+                    false
+                }
         } catch (e: CancellationException) {
             dictation.stop(); result.cancel(); throw e
         }
