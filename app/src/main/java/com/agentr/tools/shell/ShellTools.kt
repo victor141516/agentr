@@ -76,6 +76,7 @@ private val runShell = tool(
     val j = try { ShellJobs.start(context, shell, command, conversationId) } catch (e: IOException) {
         return@tool ToolOutput.error("Could not start the command (${shell.label}): ${e.message}")
     }
+    com.agentr.agent.AgentService.start(context)
     if (args.bool("background") == true) {
         return@tool ok("Started job ${j.id} (${shell.label}). Follow it with shell_output(job_id=\"${j.id}\", wait_seconds=…); stop it with shell_kill.")
     }

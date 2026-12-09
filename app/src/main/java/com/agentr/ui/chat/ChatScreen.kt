@@ -440,6 +440,11 @@ fun ChatScreen(
             if (!authReady) {
                 AuthBanner(onConnect = { onNavigate("settings/account") })
             }
+            val background by com.agentr.tools.BackgroundTasks.running.collectAsStateWithLifecycle()
+            val mine = background.filter { it.conversationId == conversationId }
+            androidx.compose.animation.AnimatedVisibility(mine.isNotEmpty() && !running) {
+                BackgroundStrip(mine)
+            }
             Composer(
                 value = vm.input,
                 onValueChange = { vm.input = it },

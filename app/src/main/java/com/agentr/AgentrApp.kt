@@ -41,6 +41,7 @@ class AgentrApp : Application() {
         })
         graph.scope.launch { graph.routineScheduler.rescheduleAll() }
         AgentOverlay.start(graph)
+        com.agentr.agent.BackgroundNotifier.install(graph)
     }
 
     companion object {

@@ -25,15 +25,20 @@ class AgentService : LifecycleService() {
         super.onCreate()
         startForeground(Notifications.ID_SERVICE, build(null), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         lifecycleScope.launch {
-            graph.agent.runs.collectLatest { runs ->
-                if (runs.isEmpty()) {
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
-                } else {
-                    getSystemService(android.app.NotificationManager::class.java)
-                        .notify(Notifications.ID_SERVICE, build(runs.values.first(), runs.size))
+            // Stay alive while the agent runs or background work it started is still going (so it can be told
+            // when that work ends, even with Agentr in the background).
+            kotlinx.coroutines.flow.combine(graph.agent.runs, com.agentr.tools.BackgroundTasks.running) { runs, bg -> runs to bg }
+                .collectLatest { (runs, bg) ->
+                    val nm = getSystemService(android.app.NotificationManager::class.java)
+                    when {
+                        runs.isNotEmpty() -> nm.notify(Notifications.ID_SERVICE, build(runs.values.first(), runs.size))
+                        bg.isNotEmpty() -> nm.notify(Notifications.ID_SERVICE, buildBackground(bg.size, bg.first().title))
+                        else -> {
+                            stopForeground(STOP_FOREGROUND_REMOVE)
+                            stopSelf()
+                        }
+                    }
                 }
-            }
         }
     }
 
@@ -65,6 +70,16 @@ class AgentService : LifecycleService() {
             .addAction(Notification.Action.Builder(null, "Detener", stop).build())
             .build()
     }
+
+    private fun buildBackground(count: Int, title: String): Notification =
+        Notification.Builder(this, AgentrApp.CHANNEL_AGENT)
+            .setSmallIcon(R.drawable.ic_tile)
+            .setContentTitle(if (count == 1) "1 tarea en segundo plano" else "$count tareas en segundo plano")
+            .setContentText(title)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
+            .build()
 
     companion object {
         private const val ACTION_STOP = "com.agentr.STOP"

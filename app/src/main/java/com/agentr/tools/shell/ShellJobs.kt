@@ -98,6 +98,9 @@ internal object ShellJobs {
         val job = ShellJob(id, command, shell, process, File(dir, "$id.log"), conversationId)
         jobs[id] = job
         changes.value += 1
+        com.agentr.tools.BackgroundTasks.started(
+            com.agentr.tools.BackgroundTask(id, conversationId, "Comando: ${command.lineSequence().first().take(60)}"),
+        )
         scope.launch {
             runCatching {
                 job.logFile.bufferedWriter().use { log ->
@@ -124,6 +127,7 @@ internal object ShellJobs {
             job.endedAt = System.currentTimeMillis()
             job.exitCode = code
             changes.value += 1
+            com.agentr.tools.BackgroundTasks.finished(id, job.status(), "shell_output", seen = { job.reported }, markSeen = { job.reported = true })
             runCatching { shell.exec("rm -f ${q(job.pidFile)}", 5_000) }
         }
         return job
