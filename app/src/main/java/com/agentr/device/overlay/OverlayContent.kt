@@ -71,6 +71,10 @@ import androidx.compose.ui.unit.dp
 import com.agentr.agent.RunPhase
 import com.agentr.graph
 import com.agentr.ui.components.categoryIcon
+import androidx.compose.material.icons.rounded.Headset
+import androidx.compose.runtime.collectAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.ui.draw.rotate
 import androidx.compose.material.icons.outlined.Info
 import kotlinx.coroutines.delay
 
@@ -159,7 +163,19 @@ private fun Bubble(ui: BubbleUi) {
         RunPhase.WAITING_ANSWER -> Icons.Rounded.QuestionAnswer
         RunPhase.COMPACTING -> Icons.Rounded.Compress
     }
-    val label = if (working) "Agentr: ${run!!.status}. Toca para dictar un mensaje" else "Agentr: toca para dictar un mensaje"
+    // Hands-free mode still on for this conversation (e.g. the assistant overlay stepped aside so the agent can use
+    // the screen): the microphone is open, so say so loudly.
+    val conversation by com.agentr.voice.ConversationMode.state.collectAsState()
+    val talking = conversation?.conversationId == ui.conversationId
+    val label = when {
+        talking -> "Agentr te está escuchando (modo conversación). Toca para abrir la conversación"
+        working -> "Agentr: ${run!!.status}. Toca para hablar con Agentr"
+        else -> "Agentr: toca para hablar con Agentr"
+    }
+    if (talking) {
+        ListeningBubble(conversation!!.phase, label)
+        return
+    }
 
     Box(
         contentAlignment = Alignment.Center,
@@ -167,7 +183,7 @@ private fun Bubble(ui: BubbleUi) {
             .size(AgentOverlay.BUBBLE_DP.dp)
             .semantics {
                 contentDescription = label
-                onClick(label = "Dictar mensaje") { AgentOverlay.onBubbleTap(); true }
+                onClick(label = "Hablar con Agentr") { AgentOverlay.onBubbleTap(); true }
             }
             .pointerInteropFilter { e ->
                 when (e.actionMasked) {
@@ -195,6 +211,64 @@ private fun Bubble(ui: BubbleUi) {
         }
         if (ui.others > 0) {
             Badge(modifier = Modifier.align(Alignment.TopEnd)) { Text("+${ui.others}") }
+        }
+    }
+}
+
+/**
+ * Bubble while the conversation mode is on: headset over a rotating ring with the assistant's colours, pulsing with
+ * the voice while it listens. Tapping it opens the conversation in the app (where the mode can be ended).
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun ListeningBubble(phase: com.agentr.voice.ConversationMode.Phase, label: String) {
+    val level by com.agentr.voice.ConversationMode.level.collectAsState()
+    val listening = phase == com.agentr.voice.ConversationMode.Phase.LISTENING
+    val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "listening")
+    val spin by t.animateFloat(
+        0f, 360f,
+        androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(3000, easing = androidx.compose.animation.core.LinearEasing)),
+        label = "spin",
+    )
+    val voice by animateFloatAsState(if (listening) level else 0f, label = "voice")
+    val ring = listOf(
+        androidx.compose.ui.graphics.Color(0xFF4F8CFF), androidx.compose.ui.graphics.Color(0xFF8B5CF6),
+        androidx.compose.ui.graphics.Color(0xFFEC4899), androidx.compose.ui.graphics.Color(0xFFF59E0B),
+        androidx.compose.ui.graphics.Color(0xFF4F8CFF),
+    )
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(AgentOverlay.BUBBLE_DP.dp)
+            .semantics {
+                contentDescription = label
+                onClick(label = "Abrir la conversación") { AgentOverlay.openConversation(); true }
+            }
+            .pointerInteropFilter { e ->
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> AgentOverlay.onTouchDown(e.rawX, e.rawY, e.x, e.y)
+                    MotionEvent.ACTION_MOVE -> AgentOverlay.onTouchMove(e.rawX, e.rawY)
+                    MotionEvent.ACTION_UP -> if (AgentOverlay.onTouchUp(e.rawX, e.rawY)) AgentOverlay.openConversation()
+                    MotionEvent.ACTION_CANCEL -> AgentOverlay.onTouchUp(e.rawX, e.rawY)
+                }
+                true
+            },
+    ) {
+        androidx.compose.foundation.Canvas(
+            Modifier.size(AgentOverlay.BUBBLE_DP.dp).scale(1f + voice * 0.18f).rotate(spin),
+        ) {
+            drawCircle(androidx.compose.ui.graphics.Brush.sweepGradient(ring), radius = size.minDimension / 2f)
+        }
+        Surface(
+            shape = CircleShape,
+            color = androidx.compose.ui.graphics.Color(0xFF0B0B1A),
+            contentColor = androidx.compose.ui.graphics.Color.White,
+            shadowElevation = 6.dp,
+            modifier = Modifier.size(44.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.Headset, contentDescription = null, modifier = Modifier.size(24.dp))
+            }
         }
     }
 }
