@@ -12,6 +12,9 @@ android {
     defaultConfig {
         applicationId = "com.agentr"
         minSdk = 31
+        // Only 64-bit ARM: every Android 12+ phone this targets is arm64; drops the ML Kit OCR builds for
+        // 32-bit ARM and for the x86 emulator (~28 MB).
+        ndk { abiFilters += "arm64-v8a" }
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
