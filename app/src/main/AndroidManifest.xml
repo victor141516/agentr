@@ -58,15 +58,8 @@
         android:usesCleartextTraffic="true"
         tools:targetApi="36">
 
-        <activity
-            android:name=".ui.voice.VoiceInputActivity"
-            android:excludeFromRecents="true"
-            android:exported="false"
-            android:taskAffinity=""
-            android:theme="@style/Theme.Agentr.Voice"
-            android:windowSoftInputMode="stateHidden|adjustResize" />
-
-        <!-- Digital assistant: Android settings list Agentr as an assistant app; the assist gesture opens this sheet. -->
+        <!-- Full-screen assistant (conversation mode). Android lists Agentr as an assistant app; the assist gesture
+             and the floating bubble open it. -->
         <activity
             android:name=".ui.voice.AssistantActivity"
             android:excludeFromRecents="true"

@@ -24,7 +24,7 @@ import com.agentr.core.AppVisibility
 import com.agentr.core.model.Role
 import com.agentr.device.AgentAccessibilityService
 import com.agentr.ui.theme.AgentrTheme
-import com.agentr.ui.voice.VoiceInputActivity
+import com.agentr.ui.voice.AssistantActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -432,11 +432,11 @@ object AgentOverlay {
 
     // ---- Actions -------------------------------------------------------------------------------
 
-    /** Tap on the bubble: dictate a message for its conversation. */
+    /** Tap on the bubble: talk hands-free (full-screen assistant) in its conversation. */
     internal fun onBubbleTap() {
         val id = ui.value?.conversationId ?: return
         val context = host?.context ?: graph.app
-        runCatching { context.startActivity(VoiceInputActivity.intent(graph.app, id)) }
+        runCatching { context.startActivity(AssistantActivity.intent(graph.app, id)) }
     }
 
     internal fun openConversation() {

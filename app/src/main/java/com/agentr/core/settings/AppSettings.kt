@@ -89,8 +89,6 @@ data class AppSettings(
     val ttsRatePercent: Int = 100,
     /** Read every new answer aloud when the agent finishes (only while the chat is on screen). */
     val ttsAutoRead: Boolean = false,
-    /** The phone's assistant button starts the hands-free conversation mode instead of a one-shot dictation. */
-    val assistantConversation: Boolean = true,
     /** Base URL overrides (empty = official endpoint). Used for proxies and the mock server. */
     val openaiBaseUrl: String = "",
     val anthropicBaseUrl: String = "",
