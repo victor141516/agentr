@@ -57,7 +57,10 @@ internal sealed interface Outcome {
 /**
  * Floating bubble over other apps. It appears when the agent starts working, shows a short callout
  * explaining each step, and stays afterwards: tapping it dictates a voice message for the same
- * conversation. Drag it to reposition or onto the ✕ target to dismiss it until the next run.
+ * conversation. The bubble has a fixed size and place (right edge); the callout lives in its own window next
+ * to it, so a long text never resizes or moves the bubble. Dragging it reveals two drop targets: ✕ hides the
+ * bubble until the next run and ⓘ toggles the informative callouts (questions and approvals always show).
+ * On release it snaps back to its place.
  *
  * Hosted by the accessibility service (no extra permission) or, without it, as an app overlay
  * ("Mostrar sobre otras apps"). Hidden while Agentr itself is on screen. Main thread only.
@@ -68,9 +71,11 @@ object AgentOverlay {
     internal const val BUBBLE_DP = 56
     internal const val WINDOW_PADDING_DP = 8
     private const val EDGE_MARGIN_DP = 4
-    private const val DISMISS_RADIUS_DP = 96
+    private const val DISMISS_RADIUS_DP = 72
     internal const val TARGET_DP = 64
+    internal const val TARGET_GAP_DP = 56
     private const val TARGET_BOTTOM_DP = 40
+    private const val REST_Y_FRACTION = 0.32f
     private const val TOUCH_SLOP_DP = 8
     private const val HOST_SETTLE_MS = 300L
     private const val RETRY_MS = 1_000L
@@ -84,6 +89,9 @@ object AgentOverlay {
     internal val dockRight = mutableStateOf(true)
     internal val dragging = mutableStateOf(false)
     internal val overDismiss = mutableStateOf(false)
+    internal val overInfo = mutableStateOf(false)
+    /** Mirrors AppSettings.overlayShowInfo. */
+    internal val showInfo = mutableStateOf(true)
     /** Bumped to show the callout again (run finished, re-shown after a drag…). */
     internal val calloutRequest = mutableIntStateOf(0)
 
@@ -100,8 +108,11 @@ object AgentOverlay {
     private var host: Host? = null
     private var owner: OverlayLifecycleOwner? = null
     private var bubble: View? = null
+    private var callout: View? = null
     private var target: View? = null
     private val bubbleParams = layoutParams("bubble")
+    private val calloutParams = layoutParams("callout")
+    private var snapBack: android.animation.ValueAnimator? = null
     private val targetParams = layoutParams("dismiss").apply {
         gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
         flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
@@ -126,7 +137,10 @@ object AgentOverlay {
 
     fun start(graph: AppGraph) {
         this.graph = graph
-        dockRight.value = prefs().getBoolean(KEY_RIGHT, true)
+        dockRight.value = true
+        scope.launch {
+            graph.settings.settings.map { it.overlayShowInfo }.distinctUntilChanged().collect { showInfo.value = it }
+        }
         scope.launch {
             combine(
                 graph.agent.runs,
@@ -205,17 +219,30 @@ object AgentOverlay {
     private fun attachTo(desired: Host): Boolean {
         val lifecycle = OverlayLifecycleOwner().also { it.resume() }
         val view = composeView(desired, lifecycle) { BubbleWindow() }
-        bubbleParams.type = desired.type
-        // The window manager stamps its host's token into the params; a reconnected service has a new one.
-        bubbleParams.token = null
-        restorePosition(desired)
-        if (passThroughDepth > 0) bubbleParams.flags = bubbleParams.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        val calloutView = composeView(desired, lifecycle) { CalloutWindow() }
+        for (p in listOf(bubbleParams, calloutParams)) {
+            p.type = desired.type
+            // The window manager stamps its host's token into the params; a reconnected service has a new one.
+            p.token = null
+            if (passThroughDepth > 0) p.flags = p.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        }
+        placeAtRest(desired)
         return try {
-            desired.windowManager.addView(view, bubbleParams)
+            // The callout goes first so the bubble is drawn above it where they meet.
+            desired.windowManager.addView(calloutView, calloutParams)
+            try {
+                desired.windowManager.addView(view, bubbleParams)
+            } catch (e: Exception) {
+                runCatching { desired.windowManager.removeViewImmediate(calloutView) }
+                throw e
+            }
             host = desired
             owner = lifecycle
             bubble = view
-            view.visibility = if (captureDepth > 0) View.INVISIBLE else View.VISIBLE
+            callout = calloutView
+            val visibility = if (captureDepth > 0) View.INVISIBLE else View.VISIBLE
+            view.visibility = visibility
+            calloutView.visibility = visibility
             true
         } catch (_: Exception) {
             // e.g. the accessibility service is reconnecting and its window token is stale.
@@ -236,14 +263,19 @@ object AgentOverlay {
 
     private fun detach() {
         hideTarget()
+        snapBack?.cancel()
+        snapBack = null
         val h = host
         bubble?.let { v -> runCatching { h?.windowManager?.removeViewImmediate(v) } }
+        callout?.let { v -> runCatching { h?.windowManager?.removeViewImmediate(v) } }
         bubble = null
+        callout = null
         owner?.destroy()
         owner = null
         host = null
         dragging.value = false
         overDismiss.value = false
+        overInfo.value = false
     }
 
     private fun composeView(host: Host, lifecycle: OverlayLifecycleOwner, content: @androidx.compose.runtime.Composable () -> Unit) =
@@ -258,7 +290,7 @@ object AgentOverlay {
         val h = host ?: return
         val lifecycle = owner ?: return
         if (target != null) return
-        val view = composeView(h, lifecycle) { DismissTarget() }
+        val view = composeView(h, lifecycle) { DropTargets() }
         targetParams.type = h.type
         targetParams.token = null
         targetParams.y = bottomInset(h) + dp(TARGET_BOTTOM_DP) - dp(WINDOW_PADDING_DP)
@@ -272,16 +304,27 @@ object AgentOverlay {
 
     // ---- Position & drag -----------------------------------------------------------------------
 
-    private fun restorePosition(h: Host) {
-        val right = prefs().getBoolean(KEY_RIGHT, true)
-        dockRight.value = right
-        bubbleParams.gravity = Gravity.TOP or if (right) Gravity.END else Gravity.START
-        bubbleParams.x = dp(EDGE_MARGIN_DP)
-        val screen = h.windowManager.currentWindowMetrics.bounds
-        bubbleParams.y = prefs().getInt(KEY_Y, (screen.height() * 0.32f).roundToInt()).coerceIn(minY(h), maxY(h))
+    /** Width (= height) of the bubble window: the bubble plus its padding. */
+    private fun bubbleWindowPx() = dp(AgentOverlay.BUBBLE_DP) + 2 * dp(WINDOW_PADDING_DP)
+
+    /** Fixed resting place of the bubble (right edge, a third down), in TOP|START coordinates. */
+    private fun restX(h: Host) = h.windowManager.currentWindowMetrics.bounds.width() - dp(EDGE_MARGIN_DP) - bubbleWindowPx()
+    private fun restY(h: Host) =
+        (h.windowManager.currentWindowMetrics.bounds.height() * REST_Y_FRACTION).roundToInt().coerceIn(minY(h), maxY(h))
+
+    /** Puts the bubble at its fixed place and the callout to its left, top-aligned with it. */
+    private fun placeAtRest(h: Host) {
+        bubbleParams.gravity = Gravity.TOP or Gravity.START
+        bubbleParams.x = restX(h)
+        bubbleParams.y = restY(h)
+        calloutParams.gravity = Gravity.TOP or Gravity.END
+        calloutParams.x = dp(EDGE_MARGIN_DP) + bubbleWindowPx() - dp(WINDOW_PADDING_DP)
+        calloutParams.y = restY(h)
+        dockRight.value = true
     }
 
     internal fun onTouchDown(rawX: Float, rawY: Float, localX: Float, localY: Float) {
+        snapBack?.cancel()
         touchStartX = rawX
         touchStartY = rawY
         touchLocalX = localX
@@ -302,7 +345,10 @@ object AgentOverlay {
         bubbleParams.x = (rawX - touchLocalX).roundToInt() - dp(WINDOW_PADDING_DP)
         bubbleParams.y = (rawY - touchLocalY).roundToInt() - dp(WINDOW_PADDING_DP)
         runCatching { h.windowManager.updateViewLayout(view, bubbleParams) }
-        overDismiss.value = distanceToTarget(h, rawX, rawY) < dp(DISMISS_RADIUS_DP)
+        val dismiss = distanceToTarget(h, rawX, rawY, TargetKind.DISMISS)
+        val info = distanceToTarget(h, rawX, rawY, TargetKind.INFO)
+        overDismiss.value = dismiss < dp(DISMISS_RADIUS_DP) && dismiss <= info
+        overInfo.value = info < dp(DISMISS_RADIUS_DP) && info < dismiss
     }
 
     /** Returns true when the gesture was a tap. */
@@ -311,31 +357,56 @@ object AgentOverlay {
         val h = host ?: return false
         val view = bubble ?: return false
         hideTarget()
-        dragging.value = false
         if (overDismiss.value) {
             overDismiss.value = false
+            dragging.value = false
             dismissed = true
             detach()
             return false
         }
-        val screen = h.windowManager.currentWindowMetrics.bounds
-        val centerX = rawX - touchLocalX + dp(BUBBLE_DP) / 2f
-        val right = centerX > screen.width() / 2f
-        dockRight.value = right
-        bubbleParams.gravity = Gravity.TOP or if (right) Gravity.END else Gravity.START
-        bubbleParams.x = dp(EDGE_MARGIN_DP)
-        bubbleParams.y = bubbleParams.y.coerceIn(minY(h), maxY(h))
-        runCatching { h.windowManager.updateViewLayout(view, bubbleParams) }
-        prefs().edit().putBoolean(KEY_RIGHT, right).putInt(KEY_Y, bubbleParams.y).apply()
+        if (overInfo.value) {
+            overInfo.value = false
+            val show = !showInfo.value
+            showInfo.value = show
+            graph.scope.launch { graph.settings.update { it.copy(overlayShowInfo = show) } }
+        }
+        // Always back to the fixed place, with a short glide.
+        val fromX = bubbleParams.x
+        val fromY = bubbleParams.y
+        val toX = restX(h)
+        val toY = restY(h)
+        snapBack?.cancel()
+        snapBack = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 220
+            interpolator = android.view.animation.DecelerateInterpolator()
+            addUpdateListener { a ->
+                val f = a.animatedValue as Float
+                bubbleParams.x = (fromX + (toX - fromX) * f).roundToInt()
+                bubbleParams.y = (fromY + (toY - fromY) * f).roundToInt()
+                runCatching { h.windowManager.updateViewLayout(view, bubbleParams) }
+            }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    dragging.value = false
+                    calloutRequest.intValue++
+                }
+            })
+            start()
+        }
         return false
     }
 
-    private fun distanceToTarget(h: Host, rawX: Float, rawY: Float): Float {
+    private enum class TargetKind { INFO, DISMISS }
+
+    /** The two targets sit side by side, centred: ⓘ on the left, ✕ on the right. */
+    private fun distanceToTarget(h: Host, rawX: Float, rawY: Float, kind: TargetKind): Float {
         val screen = h.windowManager.currentWindowMetrics.bounds
         val bubbleCenterX = rawX - touchLocalX + dp(BUBBLE_DP) / 2f
         val bubbleCenterY = rawY - touchLocalY + dp(BUBBLE_DP) / 2f
         val targetCenterY = screen.height() - bottomInset(h) - dp(TARGET_BOTTOM_DP) - dp(TARGET_DP) / 2f
-        return hypot(bubbleCenterX - screen.width() / 2f, bubbleCenterY - targetCenterY)
+        val offset = (dp(TARGET_DP) + dp(TARGET_GAP_DP)) / 2f
+        val targetCenterX = screen.width() / 2f + if (kind == TargetKind.INFO) -offset else offset
+        return hypot(bubbleCenterX - targetCenterX, bubbleCenterY - targetCenterY)
     }
 
     private fun insets(h: Host) = h.windowManager.currentWindowMetrics.windowInsets
@@ -386,12 +457,16 @@ object AgentOverlay {
         val wasVisible = bubble?.visibility == View.VISIBLE
         captureDepth++
         bubble?.visibility = View.INVISIBLE
+        callout?.visibility = View.INVISIBLE
         return wasVisible
     }
 
     fun endCapture() {
         captureDepth = (captureDepth - 1).coerceAtLeast(0)
-        if (captureDepth == 0) bubble?.visibility = View.VISIBLE
+        if (captureDepth == 0) {
+            bubble?.visibility = View.VISIBLE
+            callout?.visibility = View.VISIBLE
+        }
     }
 
     /** Lets injected taps/swipes fall through the bubble; returns true if the window flags changed. */
@@ -407,12 +482,14 @@ object AgentOverlay {
 
     private fun setTouchable(touchable: Boolean): Boolean {
         val view = bubble ?: return false
-        bubbleParams.flags = if (touchable) {
-            bubbleParams.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-        } else {
-            bubbleParams.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        for ((v, p) in listOf(view to bubbleParams, callout to calloutParams)) {
+            p.flags = if (touchable) {
+                p.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            } else {
+                p.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            }
+            if (v != null) runCatching { host?.windowManager?.updateViewLayout(v, p) }
         }
-        runCatching { host?.windowManager?.updateViewLayout(view, bubbleParams) }
         return true
     }
 
@@ -432,10 +509,5 @@ object AgentOverlay {
         title = "$WINDOW_TITLE_PREFIX $name"
     }
 
-    private fun prefs() = graph.app.getSharedPreferences("agent_overlay", Context.MODE_PRIVATE)
-
     private fun dp(value: Int): Int = (value * graph.app.resources.displayMetrics.density).roundToInt()
-
-    private const val KEY_RIGHT = "dock_right"
-    private const val KEY_Y = "y"
 }

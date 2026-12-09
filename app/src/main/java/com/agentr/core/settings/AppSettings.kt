@@ -76,6 +76,8 @@ data class AppSettings(
     val controlMode: ControlMode = ControlMode.AUTO,
     /** Floating status pill over other apps while the agent works. */
     val overlayEnabled: Boolean = true,
+    /** The bubble shows informative callouts (current step, done…); questions and approvals always show. */
+    val overlayShowInfo: Boolean = true,
     val haptics: Boolean = true,
     val autoTitle: Boolean = true,
     val memoryEnabled: Boolean = true,

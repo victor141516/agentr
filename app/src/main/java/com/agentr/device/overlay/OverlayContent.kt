@@ -71,22 +71,34 @@ import androidx.compose.ui.unit.dp
 import com.agentr.agent.RunPhase
 import com.agentr.graph
 import com.agentr.ui.components.categoryIcon
+import androidx.compose.material.icons.outlined.Info
 import kotlinx.coroutines.delay
 
 private const val CALLOUT_MS = 4_500L
 
-/** Bubble plus the callout explaining the current step, laid out towards the screen centre. */
+/** The bubble alone, always the same size, in its own window (so the callout can never resize it). */
 @Composable
 internal fun BubbleWindow() {
     val ui = AgentOverlay.ui.value ?: return
-    val dockRight = AgentOverlay.dockRight.value
+    Box(Modifier.padding(AgentOverlay.WINDOW_PADDING_DP.dp).size(AgentOverlay.BUBBLE_DP.dp)) {
+        Bubble(ui)
+    }
+}
+
+/**
+ * The callout, in its own window anchored to the left of the bubble and top-aligned with it. Questions and
+ * approvals always show and stay; the informative ones (current step, done…) only when enabled, for a while.
+ */
+@Composable
+internal fun CalloutWindow() {
+    val ui = AgentOverlay.ui.value ?: return
     val dragging = AgentOverlay.dragging.value
+    val showInfo = AgentOverlay.showInfo.value
     val run = ui.run
     val approval = run?.pendingApproval
     val question = run?.pendingQuestion
     val waiting = approval != null || question != null
 
-    // Each new step (or the end of the run) shows the callout for a few seconds; approvals and questions stay.
     var calloutVisible by remember { mutableStateOf(false) }
     LaunchedEffect(run?.status, run?.step, approval?.id, question?.id, ui.outcome, ui.queued.size, AgentOverlay.calloutRequest.intValue) {
         calloutVisible = true
@@ -95,27 +107,23 @@ internal fun BubbleWindow() {
             calloutVisible = false
         }
     }
+    val visible = !dragging && calloutVisible && (waiting || showInfo)
 
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.padding(AgentOverlay.WINDOW_PADDING_DP.dp),
+    // Fixed minimum height = the bubble's, so a one-line callout is centred on it and taller ones grow downwards.
+    Box(
+        contentAlignment = Alignment.CenterEnd,
+        modifier = Modifier.padding(vertical = AgentOverlay.WINDOW_PADDING_DP.dp).heightIn(min = AgentOverlay.BUBBLE_DP.dp),
     ) {
-        val callout: @Composable () -> Unit = {
-            AnimatedVisibility(
-                visible = calloutVisible && !dragging,
-                enter = fadeIn() + expandHorizontally(expandFrom = if (dockRight) Alignment.End else Alignment.Start),
-                exit = if (dragging) ExitTransition.None else fadeOut() + shrinkHorizontally(shrinkTowards = if (dockRight) Alignment.End else Alignment.Start),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (!dockRight) Spacer(Modifier.width(8.dp))
-                    Callout(ui)
-                    if (dockRight) Spacer(Modifier.width(8.dp))
-                }
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn() + expandHorizontally(expandFrom = Alignment.End),
+            exit = if (dragging) ExitTransition.None else fadeOut() + shrinkHorizontally(shrinkTowards = Alignment.End),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Callout(ui)
+                Spacer(Modifier.width(8.dp))
             }
         }
-        if (dockRight) callout()
-        Bubble(ui)
-        if (!dockRight) callout()
     }
 }
 
@@ -294,22 +302,62 @@ private fun Caption(text: String) {
     Text(text, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
 }
 
-/** ✕ target shown at the bottom while the bubble is dragged; dropping on it hides the bubble. */
+/**
+ * Drop targets shown at the bottom while the bubble is dragged: ⓘ toggles the informative callouts (crossed
+ * out while they are shown, meaning "drop here to hide them") and ✕ hides the bubble until the next run.
+ */
 @Composable
-internal fun DismissTarget() {
-    val over = AgentOverlay.overDismiss.value
-    val scale by animateFloatAsState(if (over) 1.2f else 1f, label = "target scale")
-    Box(Modifier.padding(AgentOverlay.WINDOW_PADDING_DP.dp)) {
-        Surface(
-            shape = CircleShape,
-            color = if (over) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.inverseSurface,
-            contentColor = if (over) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.inverseOnSurface,
-            shadowElevation = 6.dp,
-            modifier = Modifier.size(AgentOverlay.TARGET_DP.dp).scale(scale),
+internal fun DropTargets() {
+    val showInfo = AgentOverlay.showInfo.value
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(AgentOverlay.TARGET_GAP_DP.dp),
+        modifier = Modifier.padding(AgentOverlay.WINDOW_PADDING_DP.dp),
+    ) {
+        DropTarget(
+            over = AgentOverlay.overInfo.value,
+            overColor = MaterialTheme.colorScheme.primaryContainer,
+            overContent = MaterialTheme.colorScheme.onPrimaryContainer,
+            description = if (showInfo) "Soltar aquí para ocultar los mensajes informativos" else "Soltar aquí para mostrar los mensajes informativos",
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.Close, contentDescription = "Soltar aquí para ocultar la burbuja", modifier = Modifier.size(28.dp))
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.size(30.dp)) {
+                Icon(Icons.Outlined.Info, contentDescription = null, modifier = Modifier.size(28.dp))
+                if (showInfo) {
+                    val stroke = androidx.compose.material3.LocalContentColor.current
+                    androidx.compose.foundation.Canvas(Modifier.size(30.dp)) {
+                        drawLine(stroke, androidx.compose.ui.geometry.Offset(size.width * 0.12f, size.height * 0.12f),
+                            androidx.compose.ui.geometry.Offset(size.width * 0.88f, size.height * 0.88f), strokeWidth = 2.5.dp.toPx(),
+                            cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                    }
+                }
             }
         }
+        DropTarget(
+            over = AgentOverlay.overDismiss.value,
+            overColor = MaterialTheme.colorScheme.errorContainer,
+            overContent = MaterialTheme.colorScheme.onErrorContainer,
+            description = "Soltar aquí para ocultar la burbuja",
+        ) {
+            Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(28.dp))
+        }
+    }
+}
+
+@Composable
+private fun DropTarget(
+    over: Boolean,
+    overColor: androidx.compose.ui.graphics.Color,
+    overContent: androidx.compose.ui.graphics.Color,
+    description: String,
+    content: @Composable () -> Unit,
+) {
+    val scale by animateFloatAsState(if (over) 1.2f else 1f, label = "target scale")
+    Surface(
+        shape = CircleShape,
+        color = if (over) overColor else MaterialTheme.colorScheme.inverseSurface,
+        contentColor = if (over) overContent else MaterialTheme.colorScheme.inverseOnSurface,
+        shadowElevation = 6.dp,
+        modifier = Modifier.size(AgentOverlay.TARGET_DP.dp).scale(scale).semantics { contentDescription = description },
+    ) {
+        Box(contentAlignment = Alignment.Center) { content() }
     }
 }
