@@ -19,6 +19,8 @@ data class Skill(
     /** Absolute path of SKILL.md. */
     val path: String,
     val source: Source,
+    /** `disable-model-invocation: true`: only the user can invoke it, so it stays out of the model's catalog. */
+    val userInvoked: Boolean = false,
 ) {
     enum class Source { GLOBAL, PROJECT }
 }
@@ -79,7 +81,10 @@ object Skills {
 
     private fun read(text: String, path: String, source: Skill.Source, dirName: String): Skill {
         val fm = parseFrontmatter(text)
-        return Skill(fm["name"]?.takeIf { it.isNotBlank() } ?: dirName, fm["description"].orEmpty(), path, source)
+        return Skill(
+            fm["name"]?.takeIf { it.isNotBlank() } ?: dirName, fm["description"].orEmpty(), path, source,
+            userInvoked = fm["disable-model-invocation"]?.trim()?.lowercase() == "true",
+        )
     }
 
     /** Writes a global skill; [content] must be a full SKILL.md (frontmatter included). */
@@ -95,6 +100,16 @@ object Skills {
         append("---\nname: ").append(name).append('\n')
         append("description: ").append(description.replace('\n', ' ').trim().ifEmpty { name }).append('\n')
         append("---\n\n").append(body.trim()).append('\n')
+    }
+
+    /**
+     * Skills the model may use in a conversation: project skills of [project] first (they win name collisions),
+     * then global ones. Skills without a description or marked user-invoked are left out, as the spec advises.
+     */
+    fun catalog(global: List<Skill>, project: ProjectContext?): List<Skill> {
+        val proj = project?.skills.orEmpty()
+        return (proj + global.filter { g -> proj.none { it.name == g.name } })
+            .filter { it.description.isNotBlank() && !it.userInvoked }
     }
 
     // ---- Project (working directory) ---------------------------------------------------------------

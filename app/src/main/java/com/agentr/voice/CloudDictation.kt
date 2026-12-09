@@ -51,7 +51,12 @@ class DictationException(message: String) : Exception(message)
  *
  * Records 16 kHz mono PCM until [stop] (pauses do not end it) or a safety time limit. One instance per capture.
  */
-class CloudDictation(private val graph: AppGraph, private val engine: VoiceEngine) {
+class CloudDictation(
+    private val graph: AppGraph,
+    private val engine: VoiceEngine,
+    /** Record with echo cancellation (VOICE_COMMUNICATION), to listen while the phone itself is speaking. */
+    private val echoCancel: Boolean = false,
+) {
 
     enum class Phase { CONNECTING, LISTENING, TRANSCRIBING }
 
@@ -110,16 +115,20 @@ class CloudDictation(private val graph: AppGraph, private val engine: VoiceEngin
         withContext(Dispatchers.IO) {
             val minBuffer = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             val record = AudioRecord(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION, SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO,
+                if (echoCancel) MediaRecorder.AudioSource.VOICE_COMMUNICATION else MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuffer, CHUNK_BYTES * 4),
             )
             if (record.state != AudioRecord.STATE_INITIALIZED) {
                 record.release()
                 throw DictationException("No se pudo abrir el micrófono.")
             }
+            val aec = if (echoCancel && android.media.audiofx.AcousticEchoCanceler.isAvailable()) {
+                runCatching { android.media.audiofx.AcousticEchoCanceler.create(record.audioSessionId)?.apply { enabled = true } }.getOrNull()
+            } else null
             try {
                 record.startRecording()
-                VoiceTrace.mark("mic_recording")
+                VoiceTrace.mark("mic_recording", if (echoCancel) "con cancelación de eco (${aec != null})" else "")
                 _phase.value = Phase.LISTENING
                 val buffer = ByteArray(CHUNK_BYTES)
                 var elapsedMs = 0L
@@ -136,6 +145,7 @@ class CloudDictation(private val graph: AppGraph, private val engine: VoiceEngin
                     onChunk(chunk, db > SPEECH_DBFS)
                 }
             } finally {
+                runCatching { aec?.release() }
                 runCatching { record.stop() }
                 record.release()
                 _level.value = 0f

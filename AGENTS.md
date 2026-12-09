@@ -29,5 +29,6 @@ The APK is signed with the user's own `debug.keystore` (`/root/.android/`), so i
 - Every spoken output goes through `voice/ReadAloud` (read-aloud button, conversation mode, the `speak` tool), so a new voice provider plugs in there once.
 - Background work a tool leaves running registers in `tools/BackgroundTasks`; that drives the chat status line and the automatic notice to the agent when it finishes.
 - Tools that read or touch the screen are listed in `device/ScreenGuard` and `voice/ConversationMode.SCREEN_TOOLS`; add new ones to both.
+- Skills follow the Agent Skills client guide: only name and description go in the system prompt (`SystemPrompt.projectSection`), `activate_skill` loads the body, and `ContextView` never trims loaded skills. Project skills come from the conversation's working directory, so changing it swaps them.
 - `voice/VoiceTrace` writes per-turn timings to `Download/agentr-voice-trace.log`: read it before tuning conversation-mode latency.
 - Commit each finished change with a Spanish message (`feat:`, `fix:`, `tweak:`); push only when the user asks.

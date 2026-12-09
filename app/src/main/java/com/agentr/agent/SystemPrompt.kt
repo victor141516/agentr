@@ -37,15 +37,17 @@ object SystemPrompt {
                 appendLine(project.instructions.trim())
             }
         }
-        val skills = project?.skills.orEmpty() + globalSkills.filter { g -> project?.skills.orEmpty().none { it.name == g.name } }
+        val skills = com.agentr.skills.Skills.catalog(globalSkills, project)
         if (skills.isNotEmpty()) {
             appendLine()
             appendLine("## Skills")
-            appendLine("Reusable instructions for specific tasks. When a task matches a skill's description, read its SKILL.md with read_file before acting and follow it; files it mentions are relative to its folder. Project skills take precedence over global ones with the same name.")
+            appendLine("These skills provide specialized instructions for specific tasks. When a task matches a skill's description, call activate_skill with its name to load the full instructions before proceeding, and follow them. Once a skill is loaded in this conversation, keep following it; do not load it again.")
+            appendLine("<available_skills>")
             skills.forEach { s ->
                 val scope = if (s.source == com.agentr.skills.Skill.Source.PROJECT) "project" else "global"
-                appendLine("- ${s.name} ($scope): ${s.description.ifBlank { "(no description)" }.take(400)} — `${s.path}`")
+                appendLine("<skill><name>${s.name}</name><scope>$scope</scope><description>${s.description.take(1024)}</description></skill>")
             }
+            appendLine("</available_skills>")
         }
     }.trimEnd().let { if (it.isEmpty()) "" else "\n$it" }
 

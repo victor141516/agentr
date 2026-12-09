@@ -48,7 +48,7 @@ object ConversationMode {
         val reply: String = "",
     )
 
-    private val _state = MutableStateFlow<State?>(null)
+    internal val _state = MutableStateFlow<State?>(null)
     val state: StateFlow<State?> = _state.asStateFlow()
     /**
      * Tools that read or change what is on screen (UI control, screenshots, opening apps, intents, dialogs…).
@@ -124,6 +124,8 @@ object ConversationMode {
         val j = job
         job = null
         currentDictation?.stop()
+        pendingBargeIn?.let { it.dictation.stop(); it.result.cancel() }
+        pendingBargeIn = null
         j?.cancel()
         if (_state.value != null) finish(reason)
     }
@@ -152,10 +154,13 @@ object ConversationMode {
                 runTurn(context, graph, conversationId, jobNotice(finished), shown = "(aviso: terminó ${finished.joinToString { it.id }})")
                 continue
             }
+            // A barge-in while the answer was playing already holds the user's next phrase: keep that recording.
+            val bargeIn = pendingBargeIn
+            pendingBargeIn = null
             set(conversationId, Phase.LISTENING)
-            VoiceTrace.newTurn("motor: ${pickEngine(graph).label}")
-            beep()
-            val heard = listenOrJob(context, graph, conversationId)?.trim() ?: continue
+            VoiceTrace.newTurn("motor: ${pickEngine(graph).label}${if (bargeIn != null) " (interrupción por voz)" else ""}")
+            if (bargeIn == null) beep()
+            val heard = (if (bargeIn != null) bargeIn.finish() else listenOrJob(context, graph, conversationId))?.trim() ?: continue
             VoiceTrace.mark("heard", heard)
             if (heard.isBlank()) {
                 if (++emptyRounds >= MAX_EMPTY_ROUNDS) { finish("Modo conversación terminado por inactividad"); return }
@@ -227,8 +232,63 @@ object ConversationMode {
             val key = "conv-${System.currentTimeMillis()}"
             VoiceTrace.mark("tts_request", "${answer.length} caracteres")
             ReadAloud.speak(context, key, answer, graph.settings.current.ttsVoice, graph.settings.current.ttsRatePercent)
-            ReadAloud.speaking.first { it != key }
+            speakWithBargeIn(graph, conversationId, key)
             VoiceTrace.mark("tts_done")
+        }
+    }
+
+    /** Live capture started while the agent was speaking, kept as the user's next turn. */
+    private var pendingBargeIn: BargeIn? = null
+
+    /**
+     * A recording that began during the agent's speech. [finish] waits for the end of the phrase (Claude's
+     * punctuation, like a normal turn) and returns the whole text, beginning included.
+     */
+    private class BargeIn(val dictation: CloudDictation, val result: kotlinx.coroutines.Deferred<String>) {
+        suspend fun finish(): String {
+            var lastText = ""
+            var lastChange = System.currentTimeMillis()
+            while (!result.isCompleted) {
+                delay(50)
+                val text = dictation.partial.value
+                val now = System.currentTimeMillis()
+                if (text != lastText) { lastText = text; lastChange = now }
+                ConversationMode._state.value?.let { if (it.phase == Phase.LISTENING) ConversationMode._state.value = it.copy(partial = text) }
+                ConversationMode.level.value = dictation.level.value
+                val ended = SENTENCE_END.containsMatchIn(text.trimEnd())
+                val still = now - lastChange
+                if (text.isNotBlank() && ((ended && still >= PUNCTUATED_STABLE_MS) || still >= UNPUNCTUATED_STABLE_MS)) {
+                    VoiceTrace.mark("stop", "fin de frase (interrupción)")
+                    dictation.finishNow()
+                }
+            }
+            return result.await()
+        }
+    }
+
+    /**
+     * Waits for the answer [key] to finish while listening with echo cancellation (Claude only). If the
+     * transcription returns words, the user is talking: the voice stops, the turn ends and that recording
+     * becomes the next user turn. Tools already running in the background keep going.
+     */
+    private suspend fun speakWithBargeIn(graph: AppGraph, conversationId: String, key: String) {
+        if (pickEngine(graph) != VoiceEngine.CLAUDE) { ReadAloud.speaking.first { it != key }; return }
+        val dictation = CloudDictation(graph, VoiceEngine.CLAUDE, echoCancel = true)
+        val result = graph.scope.async { runCatching { dictation.run() }.getOrDefault("") }
+        val heard = try {
+            kotlinx.coroutines.flow.combine(ReadAloud.speaking, dictation.partial) { s, p -> s to p }
+                .first { (s, p) -> s != key || p.isNotBlank() }
+        } catch (e: CancellationException) {
+            dictation.stop(); result.cancel(); throw e
+        }
+        val interrupted = heard.first == key && heard.second.isNotBlank()
+        if (interrupted) {
+            VoiceTrace.mark("barge_in", heard.second)
+            ReadAloud.stop()
+            pendingBargeIn = BargeIn(dictation, result)
+        } else {
+            dictation.stop()
+            result.cancel()
         }
     }
 

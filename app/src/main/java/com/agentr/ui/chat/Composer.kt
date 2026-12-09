@@ -187,7 +187,8 @@ fun Composer(
                         )
                     }
                 }
-                AnimatedVisibility(conversation != null || dictation != null || (value.text.isEmpty() && !running)) {
+                // The mic stays available while the agent works, to dictate the next message ahead of time.
+                AnimatedVisibility(conversation != null || dictation != null || value.text.isEmpty()) {
                     if (conversation != null) {
                         ConversationButton(conversation, onEndConversation)
                     } else if (dictation != null) {

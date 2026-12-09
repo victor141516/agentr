@@ -43,6 +43,8 @@ object ContextView {
 
     fun stub(part: Part): Part {
         if (part !is Part.ToolResult || part.content.length <= STUB_MIN_CHARS && part.images.isEmpty()) return part
+        // Loaded skill instructions are durable guidance: never trimmed (Agent Skills client guide, step 5).
+        if (part.content.startsWith(com.agentr.tools.skills.SKILL_CONTENT_TAG)) return part
         val size = if (part.content.length >= 1000) "%.1fk".format(java.util.Locale.ROOT, part.content.length / 1000.0) else part.content.length.toString()
         val images = if (part.images.isEmpty()) "" else ", ${part.images.size} imagen(es)"
         return part.copy(content = "[resultado de ${part.name} omitido: $size caracteres$images]", images = emptyList())

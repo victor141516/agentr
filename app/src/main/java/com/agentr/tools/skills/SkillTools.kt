@@ -17,7 +17,60 @@ import com.agentr.tools.str
 import com.agentr.tools.tool
 import java.io.File
 
-fun skillTools(): List<AgentTool> = listOf(setWorkingDirectory, searchSkills, installSkill)
+fun skillTools(): List<AgentTool> = listOf(activateSkill, setWorkingDirectory, searchSkills, installSkill)
+
+/** Start of activate_skill results; ContextView keeps these whole when it trims old tool output. */
+const val SKILL_CONTENT_TAG = "<skill_content"
+
+private val activateSkill = tool(
+    name = "activate_skill",
+    title = "Usar skill",
+    category = ToolCategory.FILES,
+    description = "Load the full instructions of one of the skills listed in <available_skills> (global skills and those of the " +
+        "current working directory). Call it when a task matches a skill's description, before acting, then follow the " +
+        "instructions. Returns the instructions, the skill folder (relative paths in it resolve there) and its bundled files, " +
+        "which you read with read_file only when the instructions point to them.",
+    parameters = schema { string("name", "Skill name exactly as listed in <available_skills>", required = true) },
+    summary = { a -> "Usar la skill ${a.str("name")}" },
+) { args ->
+    val name = args.reqStr("name").trim()
+    val workDir = graph.conversations.get(conversationId)?.workingDirectory
+    val project = workDir?.let { Skills.project(context, it) }
+    val catalog = Skills.catalog(io { Skills.global(context) }, project)
+    val skill = catalog.firstOrNull { it.name == name }
+        ?: fail("No skill '$name' is available here. Available: ${catalog.joinToString { it.name }.ifEmpty { "none" }}.")
+    // Already loaded in this conversation (and not trimmed away): do not inject it twice.
+    val already = graph.conversations.get(conversationId)?.messages.orEmpty().any { m ->
+        m.parts.any { p -> p is com.agentr.core.model.Part.ToolResult && p.name == "activate_skill" && p.content.startsWith("$SKILL_CONTENT_TAG name=\"$name\"") }
+    }
+    if (already) return@tool ok("Skill '$name' is already loaded earlier in this conversation; keep following those instructions.")
+    val (text, files) = io {
+        val dir = File(skill.path).parentFile!!
+        val shell = if (dir.list() == null) PrivilegedShell.available(context) else null
+        if (shell == null) {
+            File(skill.path).readText() to dir.walkTopDown().maxDepth(4)
+                .filter { it.isFile && it.name != "SKILL.md" && !it.name.startsWith(".") }
+                .map { it.relativeTo(dir).path }.take(60).toList()
+        } else {
+            val q = "'" + dir.path.replace("'", "'\\''") + "'"
+            shell.execBytes("cat $q/SKILL.md", 10_000).decodeToString() to
+                shell.execBytes("cd $q && find . -maxdepth 4 -type f ! -name SKILL.md ! -name '.*' | head -60; exit 0", 10_000)
+                    .decodeToString().lines().filter { it.isNotBlank() }.map { it.removePrefix("./") }
+        }
+    }
+    val dir = File(skill.path).parent
+    ok(buildString {
+        append("$SKILL_CONTENT_TAG name=\"${skill.name}\">\n")
+        append(Skills.body(text).trim()).append("\n\n")
+        append("Skill directory: $dir\nRelative paths in this skill are relative to the skill directory.\n")
+        if (files.isNotEmpty()) {
+            append("<skill_resources>\n")
+            files.forEach { append("<file>").append(it).append("</file>\n") }
+            append("</skill_resources>\n")
+        }
+        append("</skill_content>")
+    })
+}
 
 private const val ACCEPT = "Sí, trabajar ahí"
 private const val REJECT = "No"
@@ -65,7 +118,7 @@ private val setWorkingDirectory = tool(
     ok(buildString {
         append("Working directory set to $dir.")
         if (project.instructionsFile != null) append(" Its ${File(project.instructionsFile).name} is now in your instructions.")
-        if (project.skills.isNotEmpty()) append(" Project skills available: ${project.skills.joinToString { it.name }}.")
+        if (project.skills.isNotEmpty()) append(" Project skills now listed in <available_skills>: ${project.skills.joinToString { it.name }}; skills of any previous directory are no longer available.")
         if (found.isEmpty()) append(" It has no AGENTS.md and no skills.")
     })
 }
@@ -106,5 +159,5 @@ private val installSkill = tool(
         fail("Could not install it: ${e.message}")
     }
     val skill = Skills.global(context).firstOrNull { it.name == name }
-    ToolOutput("Installed global skill '$name'${skill?.let { ": ${it.description}" }.orEmpty()}. It is listed in your skills from the next step.")
+    ToolOutput("Installed global skill '$name'${skill?.let { ": ${it.description}" }.orEmpty()}. It appears in <available_skills> from the next step; load it with activate_skill.")
 }
