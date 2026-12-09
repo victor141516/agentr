@@ -123,12 +123,27 @@ class CloudDictation(
                 record.release()
                 throw DictationException("No se pudo abrir el micrófono.")
             }
+            // In the car, prefer the car's own microphone (Bluetooth hands-free): it sits by the driver and the car
+            // cancels its own speakers' echo; the phone's mic in a holder or pocket hears the speakers loudly.
+            val carMic = if (AudioRoute.external(graph.app)) {
+                graph.app.getSystemService(android.media.AudioManager::class.java)
+                    .getDevices(android.media.AudioManager.GET_DEVICES_INPUTS)
+                    .firstOrNull { it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO || it.type == android.media.AudioDeviceInfo.TYPE_BUS }
+            } else null
+            if (carMic != null) runCatching { record.preferredDevice = carMic }
             val aec = if (echoCancel && android.media.audiofx.AcousticEchoCanceler.isAvailable()) {
                 runCatching { android.media.audiofx.AcousticEchoCanceler.create(record.audioSessionId)?.apply { enabled = true } }.getOrNull()
             } else null
             try {
                 record.startRecording()
-                VoiceTrace.mark("mic_recording", if (echoCancel) "con cancelación de eco (${aec != null})" else "")
+                VoiceTrace.mark(
+                    "mic_recording",
+                    listOfNotNull(
+                        if (echoCancel) "con cancelación de eco (${aec != null})" else null,
+                        carMic?.let { "micrófono: ${it.productName} (tipo ${it.type})" },
+                        if (AudioRoute.external(graph.app)) "altavoces externos" else null,
+                    ).joinToString(", "),
+                )
                 _phase.value = Phase.LISTENING
                 val buffer = ByteArray(CHUNK_BYTES)
                 var elapsedMs = 0L

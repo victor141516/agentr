@@ -97,6 +97,8 @@ object ConversationMode {
     private const val UNPUNCTUATED_STABLE_MS = 2_000L
     /** The microphone must also be quiet this long, so speaking on right after a period is not cut. */
     private const val MIC_QUIET_MS = 400L
+    /** Wait after an answer before listening when audio goes to external speakers (Bluetooth latency + room echo). */
+    private const val EXTERNAL_TAIL_MS = 700L
     private val SENTENCE_END = Regex("[.?!…][\"'»”)\\]]*$")
     private const val NO_SPEECH_MS = 30_000L
     private const val MAX_EMPTY_ROUNDS = 2
@@ -157,6 +159,9 @@ object ConversationMode {
             // A barge-in while the answer was playing already holds the user's next phrase: keep that recording.
             val bargeIn = pendingBargeIn
             pendingBargeIn = null
+            // External speakers (car, Bluetooth): their audio lags and the phone's echo canceller cannot see it, so
+            // let the tail of the answer die out before opening the microphone.
+            if (bargeIn == null && AudioRoute.external(context)) delay(EXTERNAL_TAIL_MS)
             set(conversationId, Phase.LISTENING)
             VoiceTrace.newTurn("motor: ${pickEngine(graph).label}${if (bargeIn != null) " (interrupción por voz)" else ""}")
             if (bargeIn == null) beep()
@@ -285,6 +290,9 @@ object ConversationMode {
      * Returns the live recording when the user started talking over it (the voice has been stopped), else null.
      */
     private suspend fun listenWhileSpeaking(graph: AppGraph, key: String): BargeIn? {
+        // Over car or Bluetooth speakers the phone's mic hears the answer itself and no echo canceller can remove
+        // it: no voice barge-in there (tap the bubble, the screen or the car's "next" button to interrupt).
+        if (AudioRoute.external(graph.app)) { ReadAloud.speaking.first { it != key }; return null }
         if (pickEngine(graph) != VoiceEngine.CLAUDE) { ReadAloud.speaking.first { it != key }; return null }
         if (ReadAloud.speaking.value != key) return null
         val dictation = CloudDictation(graph, VoiceEngine.CLAUDE, echoCancel = true)
