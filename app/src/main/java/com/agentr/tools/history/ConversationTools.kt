@@ -20,9 +20,13 @@ import com.agentr.tools.reqStr
 import com.agentr.tools.schema
 import com.agentr.tools.str
 import com.agentr.tools.tool
+import kotlinx.coroutines.flow.first
 
 fun conversationTools(): List<AgentTool> =
-    listOf(listConversations, searchConversations, readConversation, renameConversation, deleteConversation)
+    listOf(
+        listConversations, searchConversations, readConversation, createConversation, sendToConversation,
+        renameConversation, deleteConversation,
+    )
 
 private val HISTORY = ToolCategory.CONVERSATIONS
 private const val READ_CHAR_BUDGET = 24_000
@@ -170,6 +174,95 @@ private val deleteConversation = tool(
     if (graph.agent.isRunning(c.id)) fail("That conversation is running right now; stop it first.")
     io { graph.conversations.delete(c.id) }
     ok("Deleted [${c.id}] \"${c.title}\".")
+}
+
+/** Longest wait for another conversation's agent in one call; the tool call itself is cut at 180 s. */
+private const val MAX_WAIT_S = 150
+
+/** Assistant text after the last user message: the reply to what was just sent. */
+private fun lastReply(c: Conversation): String {
+    val lastUser = c.messages.indexOfLast { it.role == Role.USER }
+    return c.messages.drop(lastUser + 1).filter { it.role == Role.ASSISTANT }
+        .flatMap { m -> m.parts.filterIsInstance<Part.Text>().map { it.text } }
+        .joinToString("\n\n").trim()
+}
+
+/** Sends [text] to [c] as the user and optionally waits for the reply. */
+private suspend fun ToolContext.deliver(c: Conversation, text: String, waitS: Int): String {
+    val delivery = graph.agent.sendOrQueue(c.id, text)
+    if (waitS <= 0) {
+        return if (delivery == com.agentr.agent.AgentManager.Delivery.QUEUED) {
+            "Queued in [${c.id}]: its agent is busy and will get it when it finishes. Read the result later with read_conversation."
+        } else {
+            "Sent to [${c.id}]; its agent is working on it. Read the result later with read_conversation."
+        }
+    }
+    val done = kotlinx.coroutines.withTimeoutOrNull(waitS * 1000L) {
+        // Wait for that conversation's run to start (or the queued message to be taken) and then to end.
+        kotlinx.coroutines.withTimeoutOrNull(5_000) { graph.agent.runs.first { it[c.id] != null } }
+        graph.agent.runs.first { it[c.id] == null && graph.agent.queued.value[c.id].isNullOrEmpty() }
+    } != null
+    val now = graph.conversations.get(c.id) ?: return "Conversation [${c.id}] was deleted meanwhile."
+    val reply = lastReply(now)
+    return when {
+        !done -> "Still working after $waitS s in [${c.id}]. Partial reply so far:\n${reply.ifBlank { "(nothing yet)" }}\nCheck again later with read_conversation."
+        reply.isBlank() -> "Its agent finished in [${c.id}] without a text reply; read_conversation shows what it did."
+        else -> "Reply in [${c.id}]:\n${reply.ellipsize(6_000)}"
+    }
+}
+
+private val createConversation = tool(
+    name = "create_conversation",
+    title = "Crear conversación",
+    category = HISTORY,
+    description = "Create a new Agentr conversation, optionally with a first message sent as the user, so another agent works on " +
+        "it separately (its own context, history and working directory). Use it to delegate a self-contained task or to " +
+        "run things in parallel. Write the message as a complete request: the other agent does not see this " +
+        "conversation. With wait_seconds it waits for the reply and returns it; otherwise it returns the new id at once " +
+        "(read it later with read_conversation, or continue it with send_to_conversation).",
+    parameters = schema {
+        string("title", "Title shown in the conversation list", required = true)
+        string("message", "First message, sent as if the user wrote it")
+        string("working_directory", "Absolute project folder for that conversation (only if the user already approved it here)")
+        integer("wait_seconds", "Wait up to this long for the reply (default 0 = do not wait, max 150)")
+    },
+    risk = ToolRisk.SENSITIVE,
+    summary = { a -> "Crear la conversación «${a.str("title")}»" },
+) { args ->
+    val title = args.reqStr("title").trim().take(120).ifBlank { "Nueva conversación" }
+    val dir = args.str("working_directory")?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() }
+    // A working directory loads that project's instructions: only one already approved in this conversation.
+    if (dir != null && dir != graph.conversations.get(conversationId)?.workingDirectory) {
+        fail("working_directory must be this conversation's approved working directory; the other agent can ask the user with set_working_directory.")
+    }
+    val c = graph.conversations.create(title)
+    if (dir != null) graph.conversations.update(c.id, touch = false) { it.copy(workingDirectory = dir) }
+    val message = args.str("message")?.trim().orEmpty()
+    if (message.isEmpty()) return@tool ok("Created [${c.id}] \"$title\". Send it work with send_to_conversation.")
+    val waitS = (args.int("wait_seconds") ?: 0).coerceIn(0, MAX_WAIT_S)
+    ok("Created [${c.id}] \"$title\". " + deliver(graph.conversations.get(c.id)!!, message, waitS))
+}
+
+private val sendToConversation = tool(
+    name = "send_to_conversation",
+    title = "Escribir en otra conversación",
+    category = HISTORY,
+    description = "Send a message to another Agentr conversation as if the user wrote it; that conversation's agent answers " +
+        "with its own context. If it is busy, the message is queued and delivered when it finishes. With wait_seconds it " +
+        "waits for the reply and returns it; otherwise read it later with read_conversation. Not for the current conversation.",
+    parameters = schema {
+        string("id", "Conversation id (from list_conversations, search_conversations or create_conversation)", required = true)
+        string("message", "Message text, sent as the user", required = true)
+        integer("wait_seconds", "Wait up to this long for the reply (default 0 = do not wait, max 150)")
+    },
+    risk = ToolRisk.SENSITIVE,
+    summary = { a -> "Escribir en la conversación ${a.str("id")}" },
+) { args ->
+    val c = conversation(args.reqStr("id"))
+    if (c.id == conversationId) fail("That is this conversation; just answer here.")
+    val message = args.reqStr("message").trim()
+    if (message.isEmpty()) fail("The message is empty.")
+    ok(deliver(c, message, (args.int("wait_seconds") ?: 0).coerceIn(0, MAX_WAIT_S)))
 }
 
 private fun speaker(m: ChatMessage) = when (m.role) {
