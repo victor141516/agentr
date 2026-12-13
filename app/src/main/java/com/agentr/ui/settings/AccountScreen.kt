@@ -1,5 +1,6 @@
 package com.agentr.ui.settings
 
+import com.agentr.ui.glass.AppAlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -556,7 +557,7 @@ private fun AsyncTextDialog(
     var error by remember { mutableStateOf<String?>(null) }
     val shownError = error ?: externalError
 
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = { if (!busy) onCancel() },
         title = { Text(title) },
         text = {
@@ -672,7 +673,7 @@ private fun CodexDeviceDialog(onSuccess: () -> Unit, onCancel: () -> Unit) {
             .onFailure { error = it.userMessage() }
     }
 
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = {},
         title = { Text("Código de dispositivo") },
         text = {

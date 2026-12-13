@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
+import com.agentr.ui.glass.AppSurface
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -66,7 +67,7 @@ fun ConversationCard(
     var menu by remember { mutableStateOf(false) }
     val haptics = LocalHapticFeedback.current
     val shape = MaterialTheme.shapes.large
-    Surface(
+    AppSurface(
         color = if (run != null) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainerLow,
         shape = shape,
         modifier = modifier

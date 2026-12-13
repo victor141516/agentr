@@ -14,6 +14,7 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.agentr.core.settings.ThemeMode
 import com.agentr.graph
+import com.agentr.ui.glass.ProvideGlass
 
 /** App theme: reads theme mode, dynamic color and pure black from the settings. */
 @Composable
@@ -44,5 +45,8 @@ fun AgentrTheme(content: @Composable () -> Unit) {
         }
     }
 
-    MaterialTheme(colorScheme = colors, typography = AgentrTypography, shapes = AgentrShapes, content = content)
+    MaterialTheme(colorScheme = colors, typography = AgentrTypography, shapes = AgentrShapes) {
+        // Interface style (Classic or Liquid Glass) and the glass parameters, for every screen below.
+        ProvideGlass(settings, content)
+    }
 }

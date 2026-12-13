@@ -58,6 +58,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import androidx.compose.animation.core.animateFloatAsState
+import com.agentr.ui.glass.AppGlassPanel
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.draw.scale
@@ -96,8 +97,8 @@ fun Composer(
     onEndConversation: () -> Unit = {},
     onInterruptConversation: () -> Unit = {},
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    AppGlassPanel(
+        classicColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         shape = RoundedCornerShape(28.dp),
         modifier = modifier
             .fillMaxWidth()

@@ -1,5 +1,7 @@
 package com.agentr.ui.settings
 
+import com.agentr.ui.glass.AppSwitch
+import com.agentr.ui.glass.AppAlertDialog
 import android.content.Intent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -227,7 +229,7 @@ private fun RoutineCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Switch(checked = routine.enabled, onCheckedChange = onToggle, modifier = Modifier.padding(horizontal = 8.dp))
+                AppSwitch(checked = routine.enabled, onCheckedChange = onToggle, modifier = Modifier.padding(horizontal = 8.dp))
             }
             Spacer(Modifier.size(8.dp))
             DetailLine(Icons.Outlined.Schedule, routine.scheduleDescription())
@@ -416,7 +418,7 @@ private fun RoutineEditor(initial: Routine, onDismiss: () -> Unit, onSave: (Rout
                     headlineContent = { Text("Notificar el resultado") },
                     supportingContent = { Text("Muestra una notificación con la respuesta final") },
                     leadingContent = { SettingsIcon(Icons.Outlined.NotificationsActive) },
-                    trailingContent = { Switch(checked = notify, onCheckedChange = null) },
+                    trailingContent = { AppSwitch(checked = notify, onCheckedChange = null) },
                     modifier = Modifier.toggleable(value = notify, role = Role.Switch) { notify = it },
                 )
             }
@@ -449,7 +451,7 @@ private fun RoutineEditor(initial: Routine, onDismiss: () -> Unit, onSave: (Rout
     }
     if (pickTime) {
         val state = rememberTimePickerState(initialHour = minuteOfDay / 60, initialMinute = minuteOfDay % 60, is24Hour = true)
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { pickTime = false },
             title = { Text("Hora") },
             text = { TimePicker(state = state) },

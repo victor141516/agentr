@@ -68,6 +68,13 @@ import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.agentr.AppGraph
 import com.agentr.core.settings.AppSettings
+import com.agentr.ui.glass.AppAlertDialog
+import com.agentr.ui.glass.AppIconButton
+import com.agentr.ui.glass.AppScaffold
+import com.agentr.ui.glass.AppSlider
+import com.agentr.ui.glass.AppSurface
+import com.agentr.ui.glass.AppSwitch
+import com.agentr.ui.glass.AppTopBar
 import com.agentr.graph
 import kotlinx.coroutines.launch
 
@@ -127,17 +134,18 @@ internal fun SettingsPage(
     content: LazyListScope.() -> Unit,
 ) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-    Scaffold(
+    AppScaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
-            LargeTopAppBar(
+            AppTopBar(
                 title = { Text(title) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    AppIconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Atrás")
                     }
                 },
                 actions = actions,
+                large = true,
                 scrollBehavior = scrollBehavior,
             )
         },
@@ -223,7 +231,7 @@ internal fun SettingsSwitch(
         headlineContent = { Text(title) },
         supportingContent = summary?.let { { Text(it) } },
         leadingContent = icon?.let { { SettingsIcon(it) } },
-        trailingContent = { Switch(checked = checked, onCheckedChange = null, enabled = enabled) },
+        trailingContent = { AppSwitch(checked = checked, onCheckedChange = null, enabled = enabled) },
         colors = disabledAwareColors(enabled),
         modifier = Modifier.toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange),
     )
@@ -274,7 +282,7 @@ internal fun SettingsSlider(
             }
         },
         supportingContent = {
-            Slider(
+            AppSlider(
                 value = shown,
                 onValueChange = {
                     dragging = true
@@ -349,7 +357,7 @@ internal fun TextInputDialog(
 ) {
     var text by rememberSaveable { mutableStateOf(initial) }
     val error = validate(text.trim())
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
@@ -389,7 +397,7 @@ internal fun ConfirmDialog(
     destructive: Boolean = true,
     onConfirm: () -> Unit,
 ) {
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = { Text(text) },
@@ -410,7 +418,7 @@ internal fun ConfirmDialog(
 /** Informational note with an icon, shown inside lists. */
 @Composable
 internal fun InfoNote(text: String, modifier: Modifier = Modifier, icon: ImageVector = Icons.Outlined.Info) {
-    Surface(
+    AppSurface(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         shape = MaterialTheme.shapes.large,
         modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),

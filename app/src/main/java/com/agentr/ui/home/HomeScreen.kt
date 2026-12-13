@@ -1,5 +1,10 @@
 package com.agentr.ui.home
 
+import com.agentr.ui.glass.AppSurface
+import com.agentr.ui.glass.AppExtendedFab
+import com.agentr.ui.glass.AppIconButton
+import com.agentr.ui.glass.AppTopBar
+import com.agentr.ui.glass.AppScaffold
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -157,21 +162,22 @@ fun HomeScreen(
         }
     }
 
-    Scaffold(
+    AppScaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
-            LargeTopAppBar(
+            AppTopBar(
                 title = { Text("Agentr") },
                 actions = {
-                    IconButton(onClick = { onNavigate("settings") }) {
+                    AppIconButton(onClick = { onNavigate("settings") }) {
                         Icon(Icons.Rounded.Settings, contentDescription = "Ajustes")
                     }
                 },
+                large = true,
                 scrollBehavior = scrollBehavior,
             )
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
+            AppExtendedFab(
                 text = { Text("Nueva conversación") },
                 icon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
                 expanded = fabExpanded,

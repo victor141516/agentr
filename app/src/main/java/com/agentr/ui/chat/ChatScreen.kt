@@ -1,5 +1,17 @@
 package com.agentr.ui.chat
 
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.runtime.mutableIntStateOf
+import com.agentr.ui.glass.isGlass
+import com.agentr.ui.glass.AppSmallFab
+import com.agentr.ui.glass.AppIconButton
+import com.agentr.ui.glass.AppTopBar
+import com.agentr.ui.glass.AppScaffold
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -323,9 +335,49 @@ fun ChatScreen(
     val c = conversation ?: return
     val running = run != null
 
-    Scaffold(
+    val glass = isGlass()
+    val showJump by remember { derivedStateOf { listState.canScrollBackward } }
+    // Glass layout: height of the bottom stack (jump button, banners, composer) the messages scroll under.
+    var bottomStackPx by remember { mutableIntStateOf(0) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+
+    // The banners and the composer, shared by the Classic column and the Glass overlay.
+    val bottomArea: @Composable () -> Unit = {
+        if (!authReady) {
+            AuthBanner(onConnect = { onNavigate("settings/account") })
+        }
+        val background by com.agentr.tools.BackgroundTasks.running.collectAsStateWithLifecycle()
+        val mine = background.filter { it.conversationId == conversationId }
+        androidx.compose.animation.AnimatedVisibility(mine.isNotEmpty() && !running) {
+            BackgroundStrip(mine)
+        }
+        Composer(
+            value = vm.input,
+            onValueChange = { vm.input = it },
+            attachments = vm.attachments,
+            running = running,
+            canSend = vm.canSend,
+            sendWithEnter = settings.sendWithEnter,
+            onAttach = {
+                pickImages.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            },
+            onRemoveAttachment = vm::removeAttachment,
+            onOpenAttachment = { viewerImage = it },
+            onVoice = ::launchVoice,
+            dictation = vm.dictation,
+            onFinishDictation = vm::finishDictation,
+            onCancelDictation = vm::cancelDictation,
+            onSend = { submit() },
+            onStop = vm::stop,
+            conversation = conversationState?.takeIf { it.conversationId == conversationId },
+            onEndConversation = { ConversationMode.stop(null) },
+            onInterruptConversation = ConversationMode::interrupt,
+        )
+    }
+
+    AppScaffold(
         topBar = {
-            TopAppBar(
+            AppTopBar(
                 title = {
                     ChatTitle(
                         title = c.title,
@@ -341,21 +393,21 @@ fun ChatScreen(
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Volver") }
+                    AppIconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Volver") }
                 },
                 actions = {
-                    IconButton(onClick = ::toggleConversation) {
+                    AppIconButton(onClick = ::toggleConversation) {
                         Icon(
                             if (inConversation) Icons.Rounded.HeadsetOff else Icons.Rounded.Headset,
                             contentDescription = if (inConversation) "Terminar modo conversación" else "Modo conversación",
                             tint = if (inConversation) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Unspecified,
                         )
                     }
-                    IconButton(onClick = { modelSheet = true }) {
+                    AppIconButton(onClick = { modelSheet = true }) {
                         Icon(Icons.Rounded.Tune, contentDescription = "Modelo y razonamiento")
                     }
                     Box {
-                        IconButton(onClick = { menuOpen = true }) {
+                        AppIconButton(onClick = { menuOpen = true }) {
                             Icon(Icons.Rounded.MoreVert, contentDescription = "Más opciones")
                         }
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
@@ -390,11 +442,61 @@ fun ChatScreen(
                         }
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
+                classicContainerColor = MaterialTheme.colorScheme.surface,
             )
         },
         snackbarHost = { SnackbarHost(snackbar) },
+        overlay = if (glass) {
+            {
+                // Over the messages and OUTSIDE the backdrop layer, so the glass refracts them. Moves up with the
+                // keyboard and clears the navigation bar; its measured height is the messages' bottom padding.
+                Column(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .onSizeChanged { bottomStackPx = it.height }
+                        .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime)),
+                ) {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = showJump,
+                            enter = fadeIn() + scaleIn(),
+                            exit = fadeOut() + scaleOut(),
+                        ) {
+                            AppSmallFab(onClick = { scope.launch { listState.animateScrollToItem(0) } }) {
+                                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Ir al final")
+                            }
+                        }
+                    }
+                    bottomArea()
+                }
+            }
+        } else null,
     ) { padding ->
+        if (glass) {
+            val extra = PaddingValues(top = padding.calculateTopPadding(), bottom = with(density) { bottomStackPx.toDp() })
+            if (items.isEmpty() && run == null) {
+                Box(Modifier.fillMaxSize().padding(extra)) { EmptyChat(settings.userName, onSuggestion = { submit(it) }) }
+            } else {
+                MessageList(
+                    items = items,
+                    run = run,
+                    settings = settings,
+                    listState = listState,
+                    lastIsUser = c.messages.lastOrNull { it.role != MessageRole.TOOL }?.role == MessageRole.USER,
+                    onEdit = { id, text -> dialog = ChatDialog.Edit(id, text) },
+                    onRegenerate = ::regenerate,
+                    onFork = ::fork,
+                    speakingKey = speakingKey,
+                    onReadAloud = ::readAloud,
+                    onApproval = { approved, always -> vm.respondApproval(approved, always) },
+                    onAnswer = vm::answerQuestion,
+                    onOpenImage = { viewerImage = File(it) },
+                    extraPadding = extra,
+                )
+            }
+            return@AppScaffold
+        }
         Column(
             Modifier
                 .fillMaxSize()
@@ -421,7 +523,6 @@ fun ChatScreen(
                         onAnswer = vm::answerQuestion,
                         onOpenImage = { viewerImage = File(it) },
                     )
-                    val showJump by remember { derivedStateOf { listState.canScrollBackward } }
                     androidx.compose.animation.AnimatedVisibility(
                         visible = showJump,
                         enter = fadeIn() + scaleIn(),
@@ -439,36 +540,7 @@ fun ChatScreen(
                     }
                 }
             }
-            if (!authReady) {
-                AuthBanner(onConnect = { onNavigate("settings/account") })
-            }
-            val background by com.agentr.tools.BackgroundTasks.running.collectAsStateWithLifecycle()
-            val mine = background.filter { it.conversationId == conversationId }
-            androidx.compose.animation.AnimatedVisibility(mine.isNotEmpty() && !running) {
-                BackgroundStrip(mine)
-            }
-            Composer(
-                value = vm.input,
-                onValueChange = { vm.input = it },
-                attachments = vm.attachments,
-                running = running,
-                canSend = vm.canSend,
-                sendWithEnter = settings.sendWithEnter,
-                onAttach = {
-                    pickImages.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                },
-                onRemoveAttachment = vm::removeAttachment,
-                onOpenAttachment = { viewerImage = it },
-                onVoice = ::launchVoice,
-                dictation = vm.dictation,
-                onFinishDictation = vm::finishDictation,
-                onCancelDictation = vm::cancelDictation,
-                onSend = { submit() },
-                onStop = vm::stop,
-                conversation = conversationState?.takeIf { it.conversationId == conversationId },
-                onEndConversation = { ConversationMode.stop(null) },
-                onInterruptConversation = ConversationMode::interrupt,
-            )
+            bottomArea()
         }
     }
 
@@ -565,6 +637,8 @@ private fun MessageList(
     onApproval: (approved: Boolean, always: Boolean) -> Unit,
     onAnswer: (String) -> Unit,
     onOpenImage: (String) -> Unit,
+    /** Space the glass bars take at the top and bottom: the messages scroll underneath them. */
+    extraPadding: PaddingValues = PaddingValues(),
 ) {
     val running = run != null
     val showReasoning = settings.showReasoning
@@ -582,7 +656,12 @@ private fun MessageList(
     LazyColumn(
         state = listState,
         reverseLayout = true,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 8.dp + extraPadding.calculateTopPadding(),
+            bottom = 8.dp + extraPadding.calculateBottomPadding(),
+        ),
         verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.fillMaxSize(),
     ) {

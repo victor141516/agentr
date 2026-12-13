@@ -1,5 +1,6 @@
 package com.agentr.ui.chat
 
+import com.agentr.ui.glass.AppSlider
 import android.media.MediaPlayer
 import android.widget.MediaController
 import android.widget.VideoView
@@ -228,7 +229,7 @@ internal fun AudioCard(file: File) {
                 FilledIconButton(onClick = ::toggle) {
                     Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, contentDescription = if (playing) "Pausar" else "Reproducir")
                 }
-                Slider(
+                AppSlider(
                     value = progress,
                     onValueChange = { v ->
                         progress = v

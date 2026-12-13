@@ -1,5 +1,6 @@
 package com.agentr.ui.components
 
+import com.agentr.ui.glass.AppAlertDialog
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -40,7 +41,7 @@ fun TextInputDialog(
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     val valid = value.text.isNotBlank()
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
@@ -74,7 +75,7 @@ fun ConfirmDialog(
     onConfirm: () -> Unit,
     destructive: Boolean = false,
 ) {
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = { Text(text) },

@@ -8,6 +8,9 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.BlurOn
+import com.agentr.ui.glass.GlassSupport
+import com.agentr.core.settings.UiStyle
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.outlined.Tune
@@ -43,6 +46,7 @@ private object Routes {
     const val ROUTINES = "settings/routines"
     const val SKILLS = "settings/skills"
     const val APPEARANCE = "settings/appearance"
+    const val GLASS = "settings/glass"
     const val ADVANCED = "settings/advanced"
     const val ABOUT = "settings/about"
 }
@@ -67,7 +71,10 @@ fun NavGraphBuilder.settingsGraph(nav: NavController) {
     composable(Routes.MEMORY) { MemoryScreen(onBack = dropUnlessResumed { nav.popBackStack() }) }
     composable(Routes.ROUTINES) { RoutinesScreen(onBack = dropUnlessResumed { nav.popBackStack() }) }
     composable(Routes.SKILLS) { SkillsScreen(onBack = dropUnlessResumed { nav.popBackStack() }) }
-    composable(Routes.APPEARANCE) { AppearanceScreen(onBack = dropUnlessResumed { nav.popBackStack() }) }
+    composable(Routes.APPEARANCE) {
+        AppearanceScreen(onBack = dropUnlessResumed { nav.popBackStack() }, onOpenGlass = { open(Routes.GLASS) })
+    }
+    composable(Routes.GLASS) { GlassSettingsScreen(onBack = dropUnlessResumed { nav.popBackStack() }) }
     composable(Routes.ADVANCED) { AdvancedScreen(onBack = dropUnlessResumed { nav.popBackStack() }) }
     composable(Routes.ABOUT) { AboutScreen(onBack = dropUnlessResumed { nav.popBackStack() }) }
 }
@@ -184,6 +191,17 @@ private fun SettingsRootScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
                 } + if (settings.dynamicColor) " · color dinámico" else "",
                 Palette.Neutral,
             ) { onOpen(Routes.APPEARANCE) }
+        }
+        // The glass panel only exists while Liquid Glass is the active style.
+        if (settings.uiStyle == UiStyle.GLASS && GlassSupport.available) {
+            item {
+                RootEntry(
+                    Icons.Outlined.BlurOn,
+                    "Ajustes del cristal",
+                    "Desenfoque, refracción y opacidad · en vivo",
+                    Palette.Neutral,
+                ) { onOpen(Routes.GLASS) }
+            }
         }
         item {
             RootEntry(

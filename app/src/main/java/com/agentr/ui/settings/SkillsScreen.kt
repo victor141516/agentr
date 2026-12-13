@@ -1,5 +1,7 @@
 package com.agentr.ui.settings
 
+import com.agentr.ui.glass.AppModalBottomSheet
+import com.agentr.ui.glass.AppAlertDialog
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -169,7 +171,7 @@ internal fun SkillsScreen(onBack: () -> Unit) {
     }
 
     deleting?.let { s ->
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { deleting = null },
             title = { Text("¿Borrar «${s.name}»?") },
             text = { Text("Se elimina la carpeta de la skill con todos sus archivos.") },
@@ -201,7 +203,7 @@ private fun EditorDialog(initial: Editor, existing: Set<String>, onDismiss: () -
         slug != initial.originalName && slug in existing -> "Ya existe una skill «$slug»"
         else -> null
     }
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (initial.originalName == null) "Nueva skill" else "Editar skill") },
         text = {
@@ -260,7 +262,7 @@ private fun SearchSheet(installed: Set<String>, onDismiss: () -> Unit, onInstall
             loading = false
         }
     }
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    AppModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Buscar en skills.sh", style = MaterialTheme.typography.titleLarge)
             OutlinedTextField(

@@ -22,13 +22,46 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.agentr.core.settings.ThemeMode
+import com.agentr.core.settings.UiStyle
+import com.agentr.ui.glass.GlassSupport
+import androidx.compose.material.icons.outlined.BlurOn
+import androidx.compose.material.icons.outlined.Tune
 
 @Composable
-internal fun AppearanceScreen(onBack: () -> Unit) {
+internal fun AppearanceScreen(onBack: () -> Unit, onOpenGlass: () -> Unit) {
     val graph = rememberGraph()
     val settings = graph.collectSettings()
 
     SettingsPage(title = "Apariencia", onBack = onBack) {
+        sectionHeader("Estilo de interfaz")
+        UiStyle.entries.forEach { style ->
+            val glassOption = style == UiStyle.GLASS
+            val supported = !glassOption || GlassSupport.available
+            item(key = "style_${style.name}") {
+                SettingsRadio(
+                    title = style.label,
+                    summary = when {
+                        !supported -> GlassSupport.UNAVAILABLE_REASON
+                        glassOption -> "Barras, botones y paneles de cristal con refracción, como iOS 26"
+                        else -> "El aspecto Material de siempre"
+                    },
+                    selected = settings.uiStyle == style && supported,
+                    enabled = supported,
+                    icon = if (glassOption) Icons.Outlined.BlurOn else Icons.Outlined.Palette,
+                ) { graph.updateSettings { it.copy(uiStyle = style) } }
+            }
+        }
+        if (settings.uiStyle == UiStyle.GLASS && GlassSupport.available) {
+            item(key = "glass_settings") {
+                SettingsLink(
+                    icon = Icons.Outlined.Tune,
+                    title = "Ajustes del cristal",
+                    summary = "Desenfoque, refracción, opacidad y más, con vista previa en vivo",
+                    onClick = onOpenGlass,
+                )
+            }
+        }
+
         sectionHeader("Tema")
         item(key = "theme") {
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {

@@ -1,5 +1,7 @@
 package com.agentr.ui.settings
 
+import com.agentr.ui.glass.AppSwitch
+import com.agentr.ui.glass.AppAlertDialog
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
@@ -145,7 +147,7 @@ internal fun ToolsScreen(onBack: () -> Unit) {
     }
 
     if (confirmYolo) {
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { confirmYolo = false },
             icon = { Icon(Icons.Outlined.Bolt, contentDescription = null) },
             title = { Text("¿Activar el modo YOLO?") },
@@ -192,7 +194,7 @@ private fun CategoryCard(
             },
             trailingContent = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Switch(checked = enabledCount > 0, onCheckedChange = onCategoryChange)
+                    AppSwitch(checked = enabledCount > 0, onCheckedChange = onCategoryChange)
                     Icon(
                         Icons.Outlined.ExpandMore,
                         contentDescription = if (expanded) "Contraer" else "Expandir",
@@ -216,7 +218,7 @@ private fun CategoryCard(
                             }
                         },
                         supportingContent = { Text(tool.name, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) },
-                        trailingContent = { Switch(checked = on, onCheckedChange = null) },
+                        trailingContent = { AppSwitch(checked = on, onCheckedChange = null) },
                         modifier = Modifier.toggleable(value = on, role = Role.Switch) { onToolChange(tool.name, it) },
                     )
                 }
