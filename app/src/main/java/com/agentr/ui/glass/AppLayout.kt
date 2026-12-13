@@ -94,7 +94,7 @@ fun AppScaffold(
         drawRect(background)
         drawContent()
     }
-    CompositionLocalProvider(LocalGlassBackdrop provides backdrop) {
+    CompositionLocalProvider(LocalGlassBackdrop provides backdrop, LocalGlassSurface provides scheme.surface) {
         Box(modifier.fillMaxSize()) {
             Scaffold(
                 containerColor = Color.Transparent,
@@ -337,7 +337,7 @@ fun AppSurface(
     }
     val scheme = MaterialTheme.colorScheme
     val s = LocalGlassSettings.current
-    Box(modifier.frosted(shape, scheme.surface, (s.surfaceAlpha + 0.30f).coerceAtMost(0.85f))) {
+    Box(modifier.frosted(shape, glassSurfaceColor(), (s.surfaceAlpha + 0.30f).coerceAtMost(0.85f))) {
         CompositionLocalProvider(LocalContentColor provides scheme.onSurface) { content() }
     }
 }

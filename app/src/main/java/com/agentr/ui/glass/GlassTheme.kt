@@ -1,6 +1,9 @@
 package com.agentr.ui.glass
 
 import android.os.Build
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -37,6 +40,15 @@ val LocalGlassSettings = compositionLocalOf { GlassSettings() }
 
 /** Backdrop the glass elements of the current screen refract; null outside a glass screen. */
 val LocalGlassBackdrop = staticCompositionLocalOf<Backdrop?> { null }
+
+/**
+ * The theme's real surface colour. Inside a glass screen the content theme has a transparent `surface` (so the
+ * gradient shows through list rows), so translucent glass tints must read this instead.
+ */
+val LocalGlassSurface = staticCompositionLocalOf { Color.Unspecified }
+
+@Composable
+fun glassSurfaceColor(): Color = LocalGlassSurface.current.takeOrElse { MaterialTheme.colorScheme.surface }
 
 /** Applies new glass parameters to the whole UI at once and persists them shortly after the last change. */
 class GlassEditor(val change: (GlassSettings) -> Unit)

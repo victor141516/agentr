@@ -172,7 +172,7 @@ fun AppAlertDialog(
                 modifier
                     .widthIn(max = 420.dp)
                     .shadow(24.dp, RoundedCornerShape(32.dp), clip = false)
-                    .frosted(RoundedCornerShape(32.dp), scheme.surface, 0.78f)
+                    .frosted(RoundedCornerShape(32.dp), glassSurfaceColor(), 0.78f)
                     .padding(24.dp),
             ) {
                 CompositionLocalProvider(LocalContentColor provides scheme.onSurface) {
@@ -218,7 +218,7 @@ fun AppModalBottomSheet(
         onDismissRequest = onDismissRequest,
         modifier = modifier,
         sheetState = sheetState,
-        containerColor = scheme.surface.copy(alpha = 0.78f),
+        containerColor = glassSurfaceColor().copy(alpha = 0.78f),
         scrimColor = Color.Black.copy(alpha = 0.20f),
     ) {
         WindowBlurBehind(radius = 16.dp, dim = 0.20f)

@@ -45,7 +45,7 @@ fun Modifier.glass(
 ): Modifier {
     val backdrop = LocalGlassBackdrop.current
     val settings = LocalGlassSettings.current
-    val surface = MaterialTheme.colorScheme.surface
+    val surface = glassSurfaceColor()
     return if (backdrop != null && GlassSupport.available) {
         glassLens(backdrop, shape, settings, lensHeight.value, lensAmount.value, surface, (settings.surfaceAlpha + boost).coerceAtMost(0.8f), tint, layerBlock)
     } else {
