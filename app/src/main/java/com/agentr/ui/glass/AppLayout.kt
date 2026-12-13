@@ -45,6 +45,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -67,6 +68,7 @@ import com.kyant.backdrop.backdrops.rememberLayerBackdrop
  *
  * @param overlay glass only: extra elements drawn over the content, e.g. the chat composer (ignored when Classic).
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppScaffold(
     modifier: Modifier = Modifier,
@@ -74,12 +76,17 @@ fun AppScaffold(
     bottomBar: @Composable () -> Unit = {},
     snackbarHost: @Composable () -> Unit = {},
     floatingActionButton: @Composable () -> Unit = {},
+    /**
+     * Collapsing behaviour of a large top bar. Classic wires its nested scroll to the screen; glass has no collapsing
+     * bar, and leaving the connection on would swallow every scroll (its limit is never set), so it is NOT applied.
+     */
+    scrollBehavior: TopAppBarScrollBehavior? = null,
     overlay: (@Composable BoxScope.() -> Unit)? = null,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     if (!isGlass()) {
         Scaffold(
-            modifier = modifier,
+            modifier = if (scrollBehavior != null) modifier.nestedScroll(scrollBehavior.nestedScrollConnection) else modifier,
             topBar = topBar,
             bottomBar = bottomBar,
             snackbarHost = snackbarHost,

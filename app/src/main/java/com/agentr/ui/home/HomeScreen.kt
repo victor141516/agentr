@@ -163,7 +163,7 @@ fun HomeScreen(
     }
 
     AppScaffold(
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        scrollBehavior = scrollBehavior,
         topBar = {
             AppTopBar(
                 title = { Text("Agentr") },
