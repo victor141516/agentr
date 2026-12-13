@@ -48,6 +48,8 @@ fun Modifier.glass(
     val surface = glassSurfaceColor()
     return if (backdrop != null && GlassSupport.available) {
         glassLens(backdrop, shape, settings, lensHeight.value, lensAmount.value, surface, (settings.surfaceAlpha + boost).coerceAtMost(0.8f), tint, layerBlock)
+    } else if (tint.isSpecified) {
+        frosted(shape, tint, 0.85f)
     } else {
         frosted(shape, surface, (settings.surfaceAlpha + boost + 0.2f).coerceAtMost(0.85f))
     }

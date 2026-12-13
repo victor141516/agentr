@@ -119,7 +119,13 @@ fun AppScaffold(
                         typography = MaterialTheme.typography,
                         shapes = MaterialTheme.shapes,
                     ) {
-                        CompositionLocalProvider(LocalContentColor provides scheme.onSurface) { content(padding) }
+                        // Inside the layer there is NO backdrop to refract: a lens here would sample the layer it is
+                        // drawn into (an infinite render-node cycle that crashes in libhwui). Any glass() in the
+                        // content falls back to the frosted look; the bars, FAB and overlay (outside) keep the lens.
+                        CompositionLocalProvider(
+                            LocalContentColor provides scheme.onSurface,
+                            LocalGlassBackdrop provides null,
+                        ) { content(padding) }
                     }
                 }
             }
