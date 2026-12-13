@@ -79,6 +79,7 @@ import com.agentr.auth.DeviceCode
 import com.agentr.auth.RateLimits
 import com.agentr.core.settings.AuthMethod
 import com.agentr.core.settings.Provider
+import com.agentr.ui.glass.AppAlertDialog
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
@@ -86,8 +87,9 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 internal const val SUBSCRIPTION_NOTE =
-    "Los inicios de sesión con suscripción usan el OAuth de los clientes oficiales Codex y Claude Code. " +
-        "El uso queda sujeto a los límites de tu plan y a las condiciones del proveedor, que pueden restringir su uso desde otras aplicaciones."
+    "Los inicios de sesión con suscripción usan el OAuth de los clientes oficiales Codex, Claude Code y Gemini CLI. " +
+        "El uso queda sujeto a los límites de tu plan y a las condiciones del proveedor, que pueden restringir su uso desde otras aplicaciones. " +
+        "Google lo prohíbe expresamente y puede suspender la cuenta: para Gemini, la clave de API es la opción permitida."
 
 @Composable
 internal fun AccountScreen(onBack: () -> Unit) {
@@ -107,7 +109,7 @@ internal fun AccountScreen(onBack: () -> Unit) {
 }
 
 /** Login flows that show a dialog. Saveable so the dialog survives configuration changes. */
-private enum class LoginFlow { CODEX_BROWSER, CODEX_DEVICE, CODEX_IMPORT, CLAUDE_BROWSER, CLAUDE_TOKEN }
+private enum class LoginFlow { CODEX_BROWSER, CODEX_DEVICE, CODEX_IMPORT, CLAUDE_BROWSER, CLAUDE_TOKEN, GOOGLE_RISK, GOOGLE_BROWSER }
 
 /**
  * Cards for every [AuthMethod] with their connection state and login/test/logout actions.
@@ -220,6 +222,27 @@ internal fun AccountMethodsSection(snackbar: SnackbarHostState, selectable: Bool
                 onLoggedIn(AuthMethod.ANTHROPIC_API_KEY, "Clave de Anthropic guardada")
             }
         }
+        ProviderLabel("Google")
+        MethodCard(AuthMethod.GOOGLE_OAUTH, auth, settings.authMethod, selectable, testing, actions) {
+            if (auth.google == null) {
+                Text(
+                    "Usa el plan Google AI Pro/Ultra de Google One. Google no permite este acceso desde aplicaciones de terceros " +
+                        "y puede suspender tu cuenta: te lo explicamos antes de continuar.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                Button(onClick = { flow = LoginFlow.GOOGLE_RISK }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.AutoMirrored.Outlined.Login, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
+                    Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+                    Text("Iniciar sesión con Google")
+                }
+            }
+        }
+        MethodCard(AuthMethod.GEMINI_API_KEY, auth, settings.authMethod, selectable, testing, actions) {
+            ApiKeyEditor(AuthMethod.GEMINI_API_KEY, configured = auth.geminiKeyHint != null) {
+                onLoggedIn(AuthMethod.GEMINI_API_KEY, "Clave de Gemini guardada")
+            }
+        }
     }
 
     val close = {
@@ -271,6 +294,18 @@ internal fun AccountMethodsSection(snackbar: SnackbarHostState, selectable: Bool
             submit = graph.auth::setClaudeToken,
             onSuccess = { onLoggedIn(AuthMethod.CLAUDE_OAUTH, "Token de Claude guardado") },
             onCancel = close,
+        )
+        LoginFlow.GOOGLE_RISK -> GoogleRiskDialog(
+            onConfirm = { startBrowserLogin(LoginFlow.GOOGLE_BROWSER, graph.auth::beginGoogleLogin) },
+            onCancel = close,
+        )
+        LoginFlow.GOOGLE_BROWSER -> GoogleBrowserDialog(
+            url = loginUrl,
+            onSuccess = { onLoggedIn(AuthMethod.GOOGLE_OAUTH, "Sesión de Google iniciada") },
+            onCancel = {
+                graph.auth.cancelGoogleLogin()
+                close()
+            },
         )
         null -> Unit
     }
@@ -393,6 +428,8 @@ private fun statusLine(method: AuthMethod, auth: AuthState): String = when (meth
     AuthMethod.CLAUDE_OAUTH -> auth.claude?.describe() ?: "No conectado"
     AuthMethod.OPENAI_API_KEY -> auth.openAiKeyHint?.let { "Clave guardada: $it" } ?: "Sin clave"
     AuthMethod.ANTHROPIC_API_KEY -> auth.anthropicKeyHint?.let { "Clave guardada: $it" } ?: "Sin clave"
+    AuthMethod.GOOGLE_OAUTH -> auth.google?.describe() ?: "No conectado"
+    AuthMethod.GEMINI_API_KEY -> auth.geminiKeyHint?.let { "Clave guardada: $it" } ?: "Sin clave"
 }
 
 private fun AccountInfo.describe(): String =
@@ -462,7 +499,7 @@ private fun ApiKeyEditor(method: AuthMethod, configured: Boolean, onSaved: () ->
     var visible by rememberSaveable { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val openAi = method.provider == Provider.OPENAI
+    val provider = method.provider
 
     if (!editing) {
         TextButton(onClick = { editing = true }) { Text("Cambiar clave") }
@@ -476,7 +513,7 @@ private fun ApiKeyEditor(method: AuthMethod, configured: Boolean, onSaved: () ->
                 error = null
             },
             label = { Text("Clave de API") },
-            placeholder = { Text(if (openAi) "sk-…" else "sk-ant-…") },
+            placeholder = { Text(when (provider) { Provider.OPENAI -> "sk-…"; Provider.ANTHROPIC -> "sk-ant-…"; Provider.GOOGLE -> "AIza…" }) },
             singleLine = true,
             isError = error != null,
             supportingText = error?.let { { Text(it) } },
@@ -494,7 +531,13 @@ private fun ApiKeyEditor(method: AuthMethod, configured: Boolean, onSaved: () ->
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = {
-                context.openCustomTab(if (openAi) "https://platform.openai.com/api-keys" else "https://console.anthropic.com/settings/keys")
+                context.openCustomTab(
+                    when (provider) {
+                        Provider.OPENAI -> "https://platform.openai.com/api-keys"
+                        Provider.ANTHROPIC -> "https://console.anthropic.com/settings/keys"
+                        Provider.GOOGLE -> "https://aistudio.google.com/apikey"
+                    },
+                )
             }) {
                 Text("Obtener una clave")
                 Spacer(Modifier.width(ButtonDefaults.IconSpacing))
@@ -632,6 +675,75 @@ private fun CodexBrowserDialog(url: String?, onSuccess: () -> Unit, onCancel: ()
         placeholder = "http://localhost:1455/auth/callback?code=…",
         confirmLabel = "Continuar",
         submit = graph.auth::completeCodexFromRedirect,
+        onSuccess = onSuccess,
+        onCancel = onCancel,
+        externalError = awaitError,
+        header = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                if (awaitError == null) CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 3.dp)
+                Text(
+                    if (awaitError == null) "Completa el inicio de sesión en el navegador. Volverás aquí automáticamente."
+                    else "No se pudo completar el inicio de sesión automáticamente.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            url?.let { ReopenBrowserButton { context.openCustomTab(it) } }
+            HorizontalDivider()
+        },
+    )
+}
+
+/** What Google says about this access, and the way out (the API key). Must be accepted before the login starts. */
+@Composable
+private fun GoogleRiskDialog(onConfirm: () -> Unit, onCancel: () -> Unit) {
+    AppAlertDialog(
+        onDismissRequest = onCancel,
+        icon = { Icon(Icons.Outlined.Policy, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+        title = { Text("Riesgo para tu cuenta de Google") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "Este inicio de sesión usa el acceso del Gemini CLI. Según los términos de Google, acceder a Gemini Code Assist " +
+                        "con software de terceros «es una violación de los términos y políticas aplicables» y " +
+                        "«puede ser motivo de suspensión o cancelación de tu cuenta».",
+                )
+                Text(
+                    "Agentr es software de terceros. Lo que arriesgas es tu cuenta de Google (Gmail, Drive, Fotos…), no solo tu " +
+                        "suscripción de Google One.",
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text("Si prefieres no asumirlo, usa una clave de API de Gemini: es la forma permitida.")
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) { Text("Entiendo el riesgo y continúo", color = MaterialTheme.colorScheme.error) }
+        },
+        dismissButton = { TextButton(onClick = onCancel) { Text("Cancelar") } },
+    )
+}
+
+@Composable
+private fun GoogleBrowserDialog(url: String?, onSuccess: () -> Unit, onCancel: () -> Unit) {
+    val context = LocalContext.current
+    val graph = rememberGraph()
+    val currentOnSuccess by rememberUpdatedState(onSuccess)
+    var awaitError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        graph.auth.awaitGoogleLogin()
+            .onSuccess { currentOnSuccess() }
+            .onFailure { awaitError = it.userMessage() }
+    }
+
+    AsyncTextDialog(
+        title = "Iniciar sesión con Google",
+        description = "Si al terminar el navegador muestra un error de conexión, copia la dirección completa " +
+            "(http://127.0.0.1:…/oauth2callback?…) y pégala aquí.",
+        label = "Dirección de redirección",
+        placeholder = "http://127.0.0.1:…/oauth2callback?code=…",
+        confirmLabel = "Continuar",
+        submit = graph.auth::completeGoogleFromRedirect,
         onSuccess = onSuccess,
         onCancel = onCancel,
         externalError = awaitError,

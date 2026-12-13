@@ -20,7 +20,9 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -49,9 +51,11 @@ data class RateLimits(
 data class AuthState(
     val codex: AccountInfo? = null,
     val claude: AccountInfo? = null,
+    val google: AccountInfo? = null,
     /** Masked key, e.g. "sk-…a1b2", or null when not set. */
     val openAiKeyHint: String? = null,
     val anthropicKeyHint: String? = null,
+    val geminiKeyHint: String? = null,
     val codexRateLimits: RateLimits? = null,
 ) {
     fun isConfigured(method: AuthMethod): Boolean = when (method) {
@@ -59,6 +63,8 @@ data class AuthState(
         AuthMethod.OPENAI_API_KEY -> openAiKeyHint != null
         AuthMethod.CLAUDE_OAUTH -> claude != null
         AuthMethod.ANTHROPIC_API_KEY -> anthropicKeyHint != null
+        AuthMethod.GOOGLE_OAUTH -> google != null
+        AuthMethod.GEMINI_API_KEY -> geminiKeyHint != null
     }
 }
 
@@ -77,8 +83,10 @@ class AuthManager(private val graph: AppGraph) {
     private fun toState(c: Credentials, limits: RateLimits?) = AuthState(
         codex = c.codex?.let { AccountInfo(it.email, it.plan, it.expiresAt) },
         claude = c.claude?.let { AccountInfo(it.email, it.plan, it.expiresAt) },
+        google = c.google?.let { AccountInfo(it.email, it.plan, it.expiresAt) },
         openAiKeyHint = c.openAiApiKey?.let(::mask),
         anthropicKeyHint = c.anthropicApiKey?.let(::mask),
+        geminiKeyHint = c.geminiApiKey?.let(::mask),
         codexRateLimits = limits,
     )
 
@@ -331,6 +339,204 @@ class AuthManager(private val graph: AppGraph) {
         onLoggedIn(AuthMethod.CLAUDE_OAUTH)
     }
 
+
+    // ---- Google: Gemini CLI login (browser + PKCE + loopback) ---------------------------------------
+    //
+    // Same sign-in the Gemini CLI uses ("Login with Google"): Google OAuth with the CLI's public installed-app
+    // client, then Gemini Code Assist (cloudcode-pa) for the model. Google's terms do NOT allow third-party apps to
+    // use it and may suspend the account, so the UI shows a warning the user must accept before this starts.
+
+    private class GooglePending(val verifier: String, val state: String, val redirectUri: String, val server: LoopbackServer)
+
+    @Volatile private var googlePending: GooglePending? = null
+
+    /** Opens the local callback server and returns the Google consent URL to open in the browser. */
+    fun beginGoogleLogin(): String {
+        cancelGoogleLogin()
+        val server = runBlocking(Dispatchers.IO) { LoopbackServer.open(listOf(0), GOOGLE_CALLBACK_PATH) }
+        val verifier = Pkce.randomToken(48)
+        val state = Pkce.randomToken()
+        val redirect = "http://127.0.0.1:${server.port}$GOOGLE_CALLBACK_PATH"
+        googlePending = GooglePending(verifier, state, redirect, server)
+        val q = linkedMapOf(
+            "response_type" to "code",
+            "client_id" to GOOGLE_CLIENT_ID,
+            "redirect_uri" to redirect,
+            "scope" to GOOGLE_SCOPES,
+            "access_type" to "offline",
+            "prompt" to "consent",
+            "code_challenge" to Pkce.challenge(verifier),
+            "code_challenge_method" to "S256",
+            "state" to state,
+        )
+        return endpoints.googleAuthorize + "?" + q.entries.joinToString("&") { (k, v) -> "$k=${enc(v)}" }
+    }
+
+    /** Suspends until the browser redirect reaches the callback server and the account is set up. */
+    suspend fun awaitGoogleLogin(): Result<Unit> = runCatching {
+        val pending = googlePending ?: error("No hay ningún inicio de sesión en curso")
+        completeGoogle(pending, pending.server.await())
+    }
+
+    fun cancelGoogleLogin() {
+        googlePending?.server?.close()
+        googlePending = null
+    }
+
+    /** Fallback: the user pastes the full `http://127.0.0.1:…/oauth2callback?code=…` address. */
+    suspend fun completeGoogleFromRedirect(url: String): Result<Unit> = runCatching {
+        val pending = googlePending ?: error("Inicia primero el inicio de sesión con Google")
+        val uri = runCatching { URI(url.trim()) }.getOrNull() ?: error("URL no válida")
+        completeGoogle(pending, parseQuery(uri.rawQuery))
+    }
+
+    private suspend fun completeGoogle(pending: GooglePending, params: Map<String, String>) {
+        params["error"]?.let { error(params["error_description"] ?: it) }
+        val code = params["code"] ?: error("La URL no contiene el código de autorización")
+        if (params["state"] != pending.state) error("El estado OAuth no coincide; vuelve a intentarlo")
+        try {
+            // Android may block the network of a background app until the user comes back from the browser.
+            var attempt = 0
+            while (true) {
+                try {
+                    exchangeGoogle(code, pending)
+                    break
+                } catch (e: LlmException) {
+                    if (e.status != null || ++attempt > 30) throw e
+                    delay(2000)
+                }
+            }
+        } finally {
+            pending.server.close()
+            if (googlePending === pending) googlePending = null
+        }
+    }
+
+    private suspend fun exchangeGoogle(code: String, pending: GooglePending) {
+        val form = FormBody.Builder()
+            .add("grant_type", "authorization_code")
+            .add("code", code)
+            .add("redirect_uri", pending.redirectUri)
+            .add("client_id", GOOGLE_CLIENT_ID)
+            .add("client_secret", GOOGLE_CLIENT_SECRET)
+            .add("code_verifier", pending.verifier)
+            .build()
+        storeGoogle(post(Request.Builder().url(endpoints.googleToken).post(form).build()), onboard = true)
+    }
+
+    private suspend fun refreshGoogle(t: OAuthTokens) {
+        val form = FormBody.Builder()
+            .add("grant_type", "refresh_token")
+            .add("refresh_token", t.refreshToken!!)
+            .add("client_id", GOOGLE_CLIENT_ID)
+            .add("client_secret", GOOGLE_CLIENT_SECRET)
+            .build()
+        val json = try {
+            post(Request.Builder().url(endpoints.googleToken).post(form).build())
+        } catch (e: LlmException) {
+            throw if (e.status in 400..401) LlmException("La sesión de Google caducó; vuelve a iniciar sesión. (${e.message})", e.status, unauthorized = true) else e
+        }
+        storeGoogle(json, onboard = false)
+    }
+
+    /** Stores the tokens; when [onboard] (a fresh login) also reads the email and sets up Code Assist (project, plan). */
+    private suspend fun storeGoogle(json: JsonObject, onboard: Boolean) {
+        val previous = store.current.google
+        val access = json.s("access_token") ?: error("Respuesta sin access_token")
+        var email = previous?.email
+        var project = previous?.accountId
+        var plan = previous?.plan
+        if (onboard) {
+            email = runCatching { googleEmail(access) }.getOrNull() ?: email
+            val setup = codeAssistSetup(access)
+            project = setup.projectId
+            plan = setup.tierName ?: plan
+        }
+        store.update {
+            it.copy(
+                google = OAuthTokens(
+                    accessToken = access,
+                    refreshToken = json.s("refresh_token") ?: previous?.refreshToken,
+                    expiresAt = json.s("expires_in")?.toDoubleOrNull()?.let { s -> System.currentTimeMillis() + (s * 1000).toLong() } ?: 0,
+                    email = email,
+                    accountId = project,
+                    plan = plan,
+                ),
+            )
+        }
+        onLoggedIn(AuthMethod.GOOGLE_OAUTH)
+    }
+
+    private suspend fun googleEmail(access: String): String? {
+        val req = Request.Builder().url(endpoints.googleUserInfo).header("Authorization", "Bearer $access").get().build()
+        val (ok, text) = graph.http.await(req).use { it.isSuccessful to it.body.string() }
+        if (!ok) return null
+        return AppJson.parseToJsonElement(text).jsonObject.s("email")
+    }
+
+    private data class CodeAssistUser(val projectId: String, val tierName: String?)
+
+    /**
+     * What the Gemini CLI does after login: `loadCodeAssist` returns the account's plan and Google-managed project,
+     * or `onboardUser` creates them the first time (free tier, or the Google AI Pro/Ultra plan of Google One).
+     */
+    private suspend fun codeAssistSetup(access: String): CodeAssistUser {
+        val metadata = buildJsonObject {
+            put("ideType", "IDE_UNSPECIFIED"); put("platform", "PLATFORM_UNSPECIFIED"); put("pluginType", "GEMINI")
+        }
+        val load = codeAssistCall(access, "loadCodeAssist", buildJsonObject { put("metadata", metadata) })
+        val current = load["currentTier"] as? JsonObject
+        val paid = load["paidTier"] as? JsonObject
+        val tierName = paid?.s("name") ?: current?.s("name")
+        if (current != null) return CodeAssistUser(load.s("cloudaicompanionProject") ?: noCodeAssistProject(load), tierName)
+
+        val tier = (load["allowedTiers"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+            .firstOrNull { (it["isDefault"] as? JsonPrimitive)?.booleanOrNull == true }
+        val body = buildJsonObject { put("tierId", tier?.s("id") ?: "legacy-tier"); put("metadata", metadata) }
+        var op = codeAssistCall(access, "onboardUser", body)
+        var polls = 0
+        while ((op["done"] as? JsonPrimitive)?.booleanOrNull != true) {
+            val name = op.s("name") ?: error("Google no completó el alta de Gemini Code Assist")
+            if (++polls > 40) error("El alta de Gemini Code Assist tarda demasiado; inténtalo de nuevo en un minuto.")
+            delay(3000)
+            op = codeAssistGet(access, name)
+        }
+        val project = ((op["response"] as? JsonObject)?.get("cloudaicompanionProject") as? JsonObject)?.s("id")
+            ?: noCodeAssistProject(load)
+        return CodeAssistUser(project, tier?.s("name") ?: tierName)
+    }
+
+    private fun noCodeAssistProject(load: JsonObject): Nothing {
+        val reasons = (load["ineligibleTiers"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.s("reasonMessage") }
+        error(
+            if (reasons.isNotEmpty()) "Google no permite usar Gemini Code Assist con esta cuenta: ${reasons.joinToString("; ")}"
+            else "Esta cuenta necesita un proyecto de Google Cloud para Gemini Code Assist.",
+        )
+    }
+
+    private suspend fun codeAssistCall(access: String, method: String, body: JsonObject): JsonObject =
+        post(
+            Request.Builder().url("${endpoints.codeAssistApi}/v1internal:$method")
+                .header("Authorization", "Bearer $access").header("User-Agent", geminiUserAgent()).post(body.toBody()).build(),
+        )
+
+    private suspend fun codeAssistGet(access: String, operation: String): JsonObject {
+        val req = Request.Builder().url("${endpoints.codeAssistApi}/v1internal/$operation")
+            .header("Authorization", "Bearer $access").header("User-Agent", geminiUserAgent()).get().build()
+        val (ok, text, response) = graph.http.await(req).use { Triple(it.isSuccessful, it.body.string(), it) }
+        if (!ok) throw httpError(response, text)
+        return AppJson.parseToJsonElement(text).jsonObject
+    }
+
+    /** The Code Assist project this account sends requests under (set up on login; repeated if it is missing). */
+    suspend fun googleProjectId(): String {
+        val t = validTokens(AuthMethod.GOOGLE_OAUTH, false)
+        t.accountId?.let { return it }
+        val setup = codeAssistSetup(t.accessToken)
+        store.update { c -> c.copy(google = c.google?.copy(accountId = setup.projectId, plan = setup.tierName ?: c.google.plan)) }
+        return setup.projectId
+    }
+
     // ---- API keys / logout ---------------------------------------------------------------------
 
     suspend fun setApiKey(method: AuthMethod, key: String): Result<Unit> = runCatching {
@@ -342,6 +548,7 @@ class AuthManager(private val graph: AppGraph) {
                 require(!k.startsWith("sk-ant-oat")) { "Eso es un token OAuth: añádelo en «Cuenta de Claude»" }
                 store.update { it.copy(anthropicApiKey = k) }
             }
+            AuthMethod.GEMINI_API_KEY -> store.update { it.copy(geminiApiKey = k) }
             else -> error("Este método no usa clave de API")
         }
         onLoggedIn(method)
@@ -353,6 +560,8 @@ class AuthManager(private val graph: AppGraph) {
             AuthMethod.OPENAI_API_KEY -> store.update { it.copy(openAiApiKey = null) }
             AuthMethod.CLAUDE_OAUTH -> store.update { it.copy(claude = null) }
             AuthMethod.ANTHROPIC_API_KEY -> store.update { it.copy(anthropicApiKey = null) }
+            AuthMethod.GOOGLE_OAUTH -> store.update { it.copy(google = null) }
+            AuthMethod.GEMINI_API_KEY -> store.update { it.copy(geminiApiKey = null) }
         }
         graph.settings.update { s ->
             if (s.authMethod != method) s
@@ -362,7 +571,15 @@ class AuthManager(private val graph: AppGraph) {
 
     /** Makes a cheap authenticated request; returns a human readable success message. */
     suspend fun test(method: AuthMethod): Result<String> =
-        graph.models.refresh(method).map { "Conexión correcta · ${it.size} modelos disponibles" }
+        if (method == AuthMethod.GOOGLE_OAUTH) {
+            // Code Assist has no model list: check the session and the plan instead.
+            runCatching {
+                val setup = codeAssistSetup(validTokens(method, false).accessToken)
+                "Conexión correcta · ${setup.tierName ?: "Gemini Code Assist"}"
+            }
+        } else {
+            graph.models.refresh(method).map { "Conexión correcta · ${it.size} modelos disponibles" }
+        }
 
     private fun isConfigured(m: AuthMethod) = toState(store.current, null).isConfigured(m)
 
@@ -392,6 +609,13 @@ class AuthManager(private val graph: AppGraph) {
                     sessionId?.let { put("session_id", it) }
                 }
             }
+            AuthMethod.GEMINI_API_KEY -> mapOf(
+                "x-goog-api-key" to (store.current.geminiApiKey ?: throw notConfigured(method))
+            )
+            AuthMethod.GOOGLE_OAUTH -> {
+                val t = validTokens(method, forceRefresh)
+                mapOf("Authorization" to "Bearer ${t.accessToken}", "User-Agent" to geminiUserAgent())
+            }
             AuthMethod.CLAUDE_OAUTH -> {
                 val t = validTokens(method, forceRefresh)
                 mapOf(
@@ -406,7 +630,11 @@ class AuthManager(private val graph: AppGraph) {
     private fun notConfigured(m: AuthMethod) = LlmException("${m.label}: no configurado. Ve a Ajustes › Cuenta.", unauthorized = true)
 
     private suspend fun validTokens(method: AuthMethod, force: Boolean): OAuthTokens {
-        fun read() = if (method == AuthMethod.CODEX_OAUTH) store.current.codex else store.current.claude
+        fun read() = when (method) {
+            AuthMethod.CODEX_OAUTH -> store.current.codex
+            AuthMethod.GOOGLE_OAUTH -> store.current.google
+            else -> store.current.claude
+        }
         val current = read() ?: throw notConfigured(method)
         if (!force && !current.nearExpiry()) return current
         return refreshLock.withLock {
@@ -417,7 +645,11 @@ class AuthManager(private val graph: AppGraph) {
                 if (force) throw LlmException("La sesión caducó; vuelve a iniciar sesión en Ajustes › Cuenta.", unauthorized = true)
                 return@withLock latest
             }
-            if (method == AuthMethod.CODEX_OAUTH) refreshCodex(latest) else refreshClaude(latest)
+            when (method) {
+                AuthMethod.CODEX_OAUTH -> refreshCodex(latest)
+                AuthMethod.GOOGLE_OAUTH -> refreshGoogle(latest)
+                else -> refreshClaude(latest)
+            }
             read() ?: throw notConfigured(method)
         }
     }
@@ -494,6 +726,14 @@ class AuthManager(private val graph: AppGraph) {
         private const val CODEX_SCOPES = "openid profile email offline_access api.connectors.read api.connectors.invoke"
         private const val OPENAI_AUTH_CLAIM = "https://api.openai.com/auth"
         const val CLAUDE_CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
+        const val GOOGLE_CLIENT_ID = "681255809395-oo8ft2oprdrnp9e3aqf6av3hmdib135j.apps.googleusercontent.com"
+        // Public by design: the Gemini CLI ships it in its source as an "installed application" client.
+        private const val GOOGLE_CLIENT_SECRET = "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"
+        private const val GOOGLE_SCOPES = "https://www.googleapis.com/auth/cloud-platform " +
+            "https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile"
+        private const val GOOGLE_CALLBACK_PATH = "/oauth2callback"
+        const val GEMINI_CLI_VERSION = "0.73.0"
+        fun geminiUserAgent() = "GeminiCLI/$GEMINI_CLI_VERSION (android; ${Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64"})"
         private const val CLAUDE_SCOPES = "org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload"
 
         fun codexUserAgent() = "$CODEX_ORIGINATOR/$CODEX_VERSION (Android ${Build.VERSION.RELEASE}; ${Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64"})"

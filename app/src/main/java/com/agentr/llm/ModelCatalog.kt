@@ -93,12 +93,15 @@ class ModelCatalog(private val graph: AppGraph) {
     }
 
     private suspend fun fetch(method: AuthMethod): List<ModelInfo> {
+        // Gemini Code Assist (Google account) exposes no model list: the presets are the models the Gemini CLI offers.
+        if (method == AuthMethod.GOOGLE_OAUTH) return presets(method)
         val ep = Endpoints(graph.settings.current)
         val headers = graph.auth.headers(method)
         val url = when (method) {
             AuthMethod.CODEX_OAUTH -> "${ep.codexApi}/models?client_version=${AuthManager.CODEX_VERSION}"
             AuthMethod.OPENAI_API_KEY -> "${ep.openAiApi}/models"
             AuthMethod.CLAUDE_OAUTH, AuthMethod.ANTHROPIC_API_KEY -> "${ep.anthropicApi}/v1/models?limit=100"
+            AuthMethod.GOOGLE_OAUTH, AuthMethod.GEMINI_API_KEY -> "${ep.geminiApi}/v1beta/models?pageSize=200"
         }
         val req = Request.Builder().url(url).get().apply {
             headers.forEach { (k, v) -> header(k, v) }
@@ -113,6 +116,7 @@ class ModelCatalog(private val graph: AppGraph) {
         return when (method) {
             AuthMethod.CODEX_OAUTH -> parseCodex(root)
             AuthMethod.OPENAI_API_KEY -> parseOpenAi(root)
+            AuthMethod.GOOGLE_OAUTH, AuthMethod.GEMINI_API_KEY -> parseGemini(root)
             else -> parseAnthropic(root)
         }
     }
@@ -162,6 +166,22 @@ class ModelCatalog(private val graph: AppGraph) {
             )
         }
 
+    /** Developer API list: Gemini text models that can generate content (no embeddings, TTS, image or live variants). */
+    private fun parseGemini(root: JsonObject): List<ModelInfo> {
+        val excluded = Regex("embedding|tts|image|live|native-audio|aqa|robotics|computer-use|learnlm|gemma")
+        val presets = presets(AuthMethod.GEMINI_API_KEY).associateBy { it.id }
+        return (root["models"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }.mapNotNull { m ->
+            val id = m.s("name")?.removePrefix("models/") ?: return@mapNotNull null
+            val methods = (m["supportedGenerationMethods"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+            if (!id.startsWith("gemini-") || excluded.containsMatchIn(id) || "generateContent" !in methods) return@mapNotNull null
+            presets[id] ?: ModelInfo(
+                id, m.s("displayName") ?: id, m.s("description")?.take(120),
+                reasoningLevels = inferLevels(Provider.GOOGLE, id),
+                contextWindow = m.s("inputTokenLimit")?.toDoubleOrNull()?.toInt(),
+            )
+        }.sortedWith(compareByDescending<ModelInfo> { presets.containsKey(it.id) }.thenByDescending { it.id })
+    }
+
     private fun parseEffort(s: String): ReasoningLevel? = when (s.lowercase()) {
         "none" -> OFF
         "minimal" -> MINIMAL
@@ -181,6 +201,14 @@ class ModelCatalog(private val graph: AppGraph) {
             Regex("claude-3-(5|opus|sonnet|haiku)|claude-3-haiku|claude-2|claude-instant").containsMatchIn(id) -> emptyList()
             else -> listOf(OFF, LOW, MEDIUM, HIGH, XHIGH)
         }
+        Provider.GOOGLE -> when {
+            // Gemini 3: thinking levels (Pro only low/high).
+            GeminiProvider.isGemini3(id) -> if ("flash" in id) listOf(MINIMAL, LOW, MEDIUM, HIGH) else listOf(LOW, HIGH)
+            // Gemini 2.5: token budget; Pro cannot turn thinking off.
+            "gemini-2.5-pro" in id -> listOf(LOW, MEDIUM, HIGH, XHIGH)
+            "gemini-2.5" in id -> listOf(OFF, LOW, MEDIUM, HIGH, XHIGH)
+            else -> emptyList()
+        }
     }
 
     private fun JsonObject.s(key: String) = (this[key] as? JsonPrimitive)?.contentOrNull
@@ -193,6 +221,7 @@ class ModelCatalog(private val graph: AppGraph) {
             val id = modelId.lowercase()
             return when {
                 "claude" in id -> 200_000
+                id.startsWith("gemini") -> 1_000_000
                 id.startsWith("gpt-5") || "codex" in id -> 400_000
                 id.startsWith("gpt-4.1") -> 1_000_000
                 Regex("^o\\d").containsMatchIn(id) -> 200_000
@@ -211,6 +240,15 @@ class ModelCatalog(private val graph: AppGraph) {
                 ModelInfo("claude-opus-4-6", "Claude Opus 4.6", "El más capaz", listOf(OFF, LOW, MEDIUM, HIGH, XHIGH), MEDIUM),
                 ModelInfo("claude-sonnet-4-5", "Claude Sonnet 4.5", "Equilibrio entre velocidad e inteligencia", listOf(OFF, LOW, MEDIUM, HIGH, XHIGH), MEDIUM),
                 ModelInfo("claude-haiku-4-5", "Claude Haiku 4.5", "Rápido y económico", listOf(OFF, LOW, MEDIUM, HIGH), OFF),
+            )
+            // The models the Gemini CLI offers (Code Assist has no model list). The newest ones may need preview access.
+            Provider.GOOGLE -> listOf(
+                ModelInfo("gemini-2.5-pro", "Gemini 2.5 Pro", "Estable y muy capaz", listOf(LOW, MEDIUM, HIGH, XHIGH), MEDIUM, 1_048_576),
+                ModelInfo("gemini-2.5-flash", "Gemini 2.5 Flash", "Rápido y equilibrado", listOf(OFF, LOW, MEDIUM, HIGH, XHIGH), MEDIUM, 1_048_576),
+                ModelInfo("gemini-3-pro-preview", "Gemini 3 Pro (vista previa)", "El más capaz; puede requerir acceso", listOf(LOW, HIGH), HIGH, 1_048_576),
+                ModelInfo("gemini-3-flash-preview", "Gemini 3 Flash (vista previa)", "Rápido con razonamiento de nueva generación", listOf(MINIMAL, LOW, MEDIUM, HIGH), MEDIUM, 1_048_576),
+                ModelInfo("gemini-3.1-pro-preview", "Gemini 3.1 Pro (vista previa)", "Última versión Pro; puede requerir acceso", listOf(LOW, HIGH), HIGH, 1_048_576),
+                ModelInfo("gemini-3.5-flash", "Gemini 3.5 Flash", "Último Flash estable", listOf(MINIMAL, LOW, MEDIUM, HIGH), MEDIUM, 1_048_576),
             )
         }
     }

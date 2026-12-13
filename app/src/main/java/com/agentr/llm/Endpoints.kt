@@ -16,6 +16,13 @@ class Endpoints(settings: AppSettings) {
     /** Claude Code's dictation WebSocket (PCM in, live transcript out). */
     val claudeVoiceStream = anthropicApi.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://") +
         "/api/ws/speech_to_text/voice_stream"
+    /** Gemini Developer API (API keys). */
+    val geminiApi = mock?.let { "$it/gemini" } ?: "https://generativelanguage.googleapis.com"
+    /** Gemini Code Assist, the backend behind the Gemini CLI's "Login with Google" (Google One AI Pro/Ultra plans). */
+    val codeAssistApi = mock?.let { "$it/codeassist" } ?: "https://cloudcode-pa.googleapis.com"
+    val googleAuthorize = mock?.let { "$it/google/authorize" } ?: "https://accounts.google.com/o/oauth2/v2/auth"
+    val googleToken = mock?.let { "$it/google/token" } ?: "https://oauth2.googleapis.com/token"
+    val googleUserInfo = mock?.let { "$it/google/userinfo" } ?: "https://www.googleapis.com/oauth2/v2/userinfo"
     val claudeAuthorize = mock?.let { "$it/oauth/authorize" } ?: "https://claude.ai/oauth/authorize"
     val claudeRedirect = mock?.let { "$it/oauth/code/callback" } ?: "https://platform.claude.com/oauth/code/callback"
     val claudeTokenUrls = mock?.let { listOf("$it/v1/oauth/token") }

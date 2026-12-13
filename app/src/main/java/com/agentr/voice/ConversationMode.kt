@@ -382,15 +382,17 @@ object ConversationMode {
 
     // ---- Listening ---------------------------------------------------------------------------------
 
-    /** Cloud engine (Claude, then Codex) when signed in; otherwise the system recognizer. */
+    /** Cloud engine (Claude, then Codex, then Gemini) when signed in; otherwise the system recognizer. */
     private fun pickEngine(graph: AppGraph): VoiceEngine {
         val auth = graph.auth.state.value
         val preferred = graph.settings.current.voiceEngine
         return when {
             preferred == VoiceEngine.CLAUDE && auth.claude != null -> VoiceEngine.CLAUDE
             preferred == VoiceEngine.CODEX && auth.codex != null -> VoiceEngine.CODEX
+            preferred == VoiceEngine.GEMINI && (auth.google != null || auth.geminiKeyHint != null) -> VoiceEngine.GEMINI
             auth.claude != null -> VoiceEngine.CLAUDE
             auth.codex != null -> VoiceEngine.CODEX
+            auth.google != null || auth.geminiKeyHint != null -> VoiceEngine.GEMINI
             else -> VoiceEngine.SYSTEM
         }
     }

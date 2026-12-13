@@ -21,6 +21,10 @@ class ProviderFactory(private val graph: AppGraph) {
             AuthMethod.OPENAI_API_KEY -> OpenAiProvider(graph.http, "${ep.openAiApi}/responses", codex = false, headers)
             AuthMethod.CLAUDE_OAUTH -> AnthropicProvider(graph.http, ep.anthropicApi, oauth = true, headers, graph.claudeCode)
             AuthMethod.ANTHROPIC_API_KEY -> AnthropicProvider(graph.http, ep.anthropicApi, oauth = false, headers)
+            AuthMethod.GOOGLE_OAUTH -> GeminiProvider(
+                graph.http, GeminiEndpoint(codeAssist = true, ep.codeAssistApi), headers, project = { auth.googleProjectId() },
+            )
+            AuthMethod.GEMINI_API_KEY -> GeminiProvider(graph.http, GeminiEndpoint(codeAssist = false, ep.geminiApi), headers)
         }
     }
 }

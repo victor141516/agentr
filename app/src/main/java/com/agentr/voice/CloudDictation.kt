@@ -9,6 +9,15 @@ import com.agentr.core.AppJson
 import com.agentr.core.settings.AuthMethod
 import com.agentr.core.settings.VoiceEngine
 import com.agentr.llm.Endpoints
+import com.agentr.llm.GeminiEndpoint
+import com.agentr.llm.toBody
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import com.agentr.llm.LlmException
 import com.agentr.llm.await
 import com.agentr.llm.httpError
@@ -98,6 +107,7 @@ class CloudDictation(
     suspend fun run(): String = when (engine) {
         VoiceEngine.CLAUDE -> runClaude()
         VoiceEngine.CODEX -> runCodex()
+        VoiceEngine.GEMINI -> runGemini()
         VoiceEngine.SYSTEM -> error("The system recognizer is not a cloud engine")
     }
 
@@ -186,13 +196,23 @@ class CloudDictation(
      * The endpoint only transcribes whole files, so the recording is cut at short pauses and every phrase is
      * uploaded while the user keeps talking; the text grows phrase by phrase.
      */
-    private suspend fun runCodex(): String = coroutineScope {
+    private suspend fun runCodex(): String {
         graph.auth.headers(AuthMethod.CODEX_OAUTH) // Fails fast when not signed in.
+        return runPhrased { wav -> transcribeCodex(wav, forceRefresh = false) }
+    }
+
+    private suspend fun runGemini(): String {
+        geminiMethod() // Fails fast when not signed in.
+        return runPhrased { wav -> transcribeGemini(wav) }
+    }
+
+    /** Cuts the recording at short pauses and transcribes each phrase with [transcribe] while the user keeps talking. */
+    private suspend fun runPhrased(transcribe: suspend (ByteArray) -> String): String = coroutineScope {
         val phrases = Channel<ByteArray>(Channel.UNLIMITED)
         val texts = mutableListOf<String>()
         val uploader = launch {
             for (pcm in phrases) {
-                val text = transcribeCodex(wav(pcm), forceRefresh = false)
+                val text = transcribe(wav(pcm))
                 if (text.isNotBlank()) {
                     texts += text
                     _partial.value = texts.joinToString(" ")
@@ -251,6 +271,62 @@ class CloudDictation(
         val json = runCatching { AppJson.parseToJsonElement(text).jsonObject }.getOrNull()
         return (json?.get("text") as? JsonPrimitive)?.contentOrNull?.trim()
             ?: throw DictationException("Respuesta inesperada del servicio de transcripción de ChatGPT.")
+    }
+
+    // ---- Gemini: audio understanding ------------------------------------------------------------------
+
+    /** The Google account (Code Assist) when signed in, else the Gemini API key. */
+    private fun geminiMethod(): AuthMethod {
+        val auth = graph.auth.state.value
+        return when {
+            auth.google != null -> AuthMethod.GOOGLE_OAUTH
+            auth.geminiKeyHint != null -> AuthMethod.GEMINI_API_KEY
+            else -> throw DictationException("Inicia sesión con Google o añade una clave de API de Gemini en Ajustes › Cuenta.")
+        }
+    }
+
+    /**
+     * Gemini has no dictation endpoint: each phrase goes as audio to a fast model that returns just the words
+     * (no thinking, temperature 0). Blank when there was no speech.
+     */
+    private suspend fun transcribeGemini(wav: ByteArray, forceRefresh: Boolean = false): String {
+        val method = geminiMethod()
+        val oauth = method == AuthMethod.GOOGLE_OAUTH
+        val endpoint = GeminiEndpoint(codeAssist = oauth, if (oauth) endpoints.codeAssistApi else endpoints.geminiApi)
+        val inner = buildJsonObject {
+            putJsonArray("contents") {
+                addJsonObject {
+                    put("role", "user")
+                    putJsonArray("parts") {
+                        addJsonObject {
+                            putJsonObject("inlineData") {
+                                put("mimeType", "audio/wav")
+                                put("data", android.util.Base64.encodeToString(wav, android.util.Base64.NO_WRAP))
+                            }
+                        }
+                        addJsonObject { put("text", GEMINI_PROMPT.format(language)) }
+                    }
+                }
+            }
+            putJsonObject("generationConfig") {
+                put("temperature", 0)
+                putJsonObject("thinkingConfig") { put("thinkingBudget", 0) }
+            }
+        }
+        val project = if (oauth) graph.auth.googleProjectId() else null
+        val body = endpoint.body(GEMINI_DICTATION_MODEL, project, null, inner)
+        val auth = graph.auth.headers(method, forceRefresh = forceRefresh)
+        val request = Request.Builder().url(endpoint.url(GEMINI_DICTATION_MODEL, stream = false)).post(body.toBody())
+            .apply { auth.forEach { (k, v) -> header(k, v) } }.build()
+        val (code, text, response) = graph.http.await(request).use { Triple(it.code, it.body.string(), it) }
+        if (code == 401 && oauth && !forceRefresh) return transcribeGemini(wav, forceRefresh = true)
+        if (code !in 200..299) throw failure("Gemini", httpError(response, text))
+        val json = runCatching { endpoint.unwrap(AppJson.parseToJsonElement(text).jsonObject) }.getOrNull()
+        val first = (json?.get("candidates") as? JsonArray)?.firstOrNull() as? JsonObject
+        val said = (((first?.get("content") as? JsonObject)?.get("parts") as? JsonArray).orEmpty())
+            .mapNotNull { ((it as? JsonObject)?.get("text") as? JsonPrimitive)?.contentOrNull }
+            .joinToString("").trim()
+        return if (said.isEmpty() || said.equals("[silence]", ignoreCase = true)) "" else said
     }
 
     private fun wav(pcm: ByteArray): ByteArray {
@@ -458,6 +534,10 @@ class CloudDictation(
         private const val FINALIZE_SAFETY_MS = 5_000L
         private const val KEEP_ALIVE = """{"type":"KeepAlive"}"""
         private const val CLOSE_STREAM = """{"type":"CloseStream"}"""
+        private const val GEMINI_DICTATION_MODEL = "gemini-2.5-flash"
+        private const val GEMINI_PROMPT = "Transcribe this audio verbatim. The speaker most likely speaks %s. " +
+            "Output only the spoken words, with natural punctuation and capitalization: no quotes, labels, timestamps or " +
+            "comments. If there is no intelligible speech, output exactly [silence]."
         private val CODEX_HEADERS = setOf("Authorization", "ChatGPT-Account-Id", "originator", "User-Agent")
         private val CLAUDE_HEADERS = setOf("Authorization", "User-Agent", "x-app")
     }

@@ -32,8 +32,11 @@ data class OAuthTokens(
 data class Credentials(
     val codex: OAuthTokens? = null,
     val claude: OAuthTokens? = null,
+    /** Google account (Gemini CLI login); [OAuthTokens.accountId] holds the Code Assist project id, [OAuthTokens.plan] the tier. */
+    val google: OAuthTokens? = null,
     val openAiApiKey: String? = null,
     val anthropicApiKey: String? = null,
+    val geminiApiKey: String? = null,
 )
 
 /** Credentials encrypted at rest with an Android Keystore AES-GCM key. */

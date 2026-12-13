@@ -107,3 +107,12 @@ Objetivo: que el agente pueda "entregar" un archivo al usuario y que este lo abr
 - [x] skills.sh: búsqueda (/api/search) e instalación (/api/download) desde Ajustes y con las tools search_skills / install_skill.
 - [x] Formato Agent Skills (agentskills.io): en el prompt solo nombre + descripción + ruta; el agente lee SKILL.md cuando aplica.
 - [ ] AGENTS.md anidados en subcarpetas (ahora solo se avisa al agente de que pueden existir).
+
+## 9. Google (Gemini)
+
+- [x] `GOOGLE_OAUTH`: login del Gemini CLI (PKCE + loopback + `loadCodeAssist`/`onboardUser`), renovación del token y aviso de riesgo obligatorio (Google prohíbe el uso desde terceros).
+- [x] `GEMINI_API_KEY`: Gemini Developer API con lista de modelos.
+- [x] `GeminiProvider`: streaming, herramientas, imágenes, razonamiento (`thinkingLevel`/`thinkingBudget`) y firmas de pensamiento de Gemini 3.
+- [x] Dictado `VoiceEngine.GEMINI` (audio a gemini-2.5-flash por frases) y modo conversación.
+- [ ] Probar de extremo a extremo con una cuenta real (login, herramientas con Gemini 3, dictado).
+- [ ] Ampliar `tools/mock_server.py` con Gemini.

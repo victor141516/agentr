@@ -3,7 +3,7 @@ package com.agentr.core.settings
 import kotlinx.serialization.Serializable
 
 @Serializable
-enum class Provider { OPENAI, ANTHROPIC }
+enum class Provider { OPENAI, ANTHROPIC, GOOGLE }
 
 @Serializable
 enum class AuthMethod(val provider: Provider, val label: String, val subscription: Boolean) {
@@ -11,6 +11,8 @@ enum class AuthMethod(val provider: Provider, val label: String, val subscriptio
     OPENAI_API_KEY(Provider.OPENAI, "Clave de API de OpenAI", false),
     CLAUDE_OAUTH(Provider.ANTHROPIC, "Cuenta de Claude (Claude Code)", true),
     ANTHROPIC_API_KEY(Provider.ANTHROPIC, "Clave de API de Anthropic", false),
+    GOOGLE_OAUTH(Provider.GOOGLE, "Cuenta de Google (Gemini · Google One)", true),
+    GEMINI_API_KEY(Provider.GOOGLE, "Clave de API de Gemini", false),
 }
 
 @Serializable
@@ -40,6 +42,7 @@ enum class VoiceEngine(val label: String) {
     SYSTEM("Android"),
     CLAUDE("Claude"),
     CODEX("ChatGPT (Codex)"),
+    GEMINI("Gemini (Google)"),
 }
 
 @Serializable
@@ -110,5 +113,6 @@ object DefaultModels {
     fun default(method: AuthMethod): String = when (method.provider) {
         Provider.OPENAI -> "gpt-5.2"
         Provider.ANTHROPIC -> "claude-sonnet-4-5"
+        Provider.GOOGLE -> if (method == AuthMethod.GOOGLE_OAUTH) "gemini-2.5-pro" else "gemini-2.5-flash"
     }
 }

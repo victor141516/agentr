@@ -38,6 +38,8 @@ private fun VoiceEngine.explanation(signedIn: Boolean): String = when (this) {
     else "Requiere iniciar sesión con tu cuenta de Claude en Ajustes › Cuenta."
     VoiceEngine.CODEX -> if (signedIn) "Transcribe con tu cuenta de ChatGPT (como el dictado de Codex): el texto aparece frase a frase, en cada pausa."
     else "Requiere iniciar sesión con tu cuenta de ChatGPT en Ajustes › Cuenta."
+    VoiceEngine.GEMINI -> if (signedIn) "Transcribe con Gemini (tu cuenta de Google o tu clave de API): envía cada frase como audio y el texto aparece frase a frase, en cada pausa."
+    else "Requiere iniciar sesión con Google o añadir una clave de API de Gemini en Ajustes › Cuenta."
 }
 
 @Composable
@@ -97,6 +99,7 @@ internal fun PersonalizationScreen(onBack: () -> Unit, onOpenMemory: () -> Unit)
                 VoiceEngine.SYSTEM -> true
                 VoiceEngine.CLAUDE -> auth.claude != null
                 VoiceEngine.CODEX -> auth.codex != null
+                VoiceEngine.GEMINI -> auth.google != null || auth.geminiKeyHint != null
             }
             item(key = "voice_${engine.name}") {
                 SettingsRadio(

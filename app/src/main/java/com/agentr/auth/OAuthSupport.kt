@@ -45,7 +45,7 @@ internal fun parseQuery(query: String?): Map<String, String> = query.orEmpty().s
  * One-shot loopback HTTP server receiving the OAuth redirect (`/auth/callback?code=…&state=…`).
  * The phone's browser reaches it at http://localhost:<port> because the app process is alive.
  */
-internal class LoopbackServer private constructor(private val socket: ServerSocket) {
+internal class LoopbackServer private constructor(private val socket: ServerSocket, private val callbackPath: String) {
     val port: Int get() = socket.localPort
     private val result = CompletableDeferred<Map<String, String>>()
 
@@ -58,7 +58,7 @@ internal class LoopbackServer private constructor(private val socket: ServerSock
                     val requestLine = reader.readLine().orEmpty()
                     val target = requestLine.split(' ').getOrNull(1).orEmpty()
                     val uri = runCatching { URI("http://localhost$target") }.getOrNull()
-                    val isCallback = uri?.path == "/auth/callback"
+                    val isCallback = uri?.path == callbackPath
                     val params = if (isCallback) parseQuery(uri?.rawQuery) else emptyMap()
                     val ok = params["code"] != null
                     val html = page(
@@ -91,11 +91,11 @@ internal class LoopbackServer private constructor(private val socket: ServerSock
 
     companion object {
         /** Binds the first free port among [ports]; wildcard so both 127.0.0.1 and ::1 work (non-loopback clients are ignored). */
-        suspend fun open(ports: List<Int>): LoopbackServer = withContext(Dispatchers.IO) {
+        suspend fun open(ports: List<Int>, callbackPath: String = "/auth/callback"): LoopbackServer = withContext(Dispatchers.IO) {
             var last: Exception? = null
             for (p in ports) {
                 try {
-                    return@withContext LoopbackServer(ServerSocket(p, 4)).also { it.start() }
+                    return@withContext LoopbackServer(ServerSocket(p, 4), callbackPath).also { it.start() }
                 } catch (e: Exception) {
                     last = e
                 }

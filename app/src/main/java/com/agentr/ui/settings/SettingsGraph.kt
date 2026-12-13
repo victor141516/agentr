@@ -84,6 +84,8 @@ private fun AuthMethod.shortLabel() = when (this) {
     AuthMethod.OPENAI_API_KEY -> "API de OpenAI"
     AuthMethod.CLAUDE_OAUTH -> "Claude"
     AuthMethod.ANTHROPIC_API_KEY -> "API de Anthropic"
+    AuthMethod.GOOGLE_OAUTH -> "Google"
+    AuthMethod.GEMINI_API_KEY -> "API de Gemini"
 }
 
 @Composable
@@ -105,6 +107,8 @@ private fun SettingsRootScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
                 AuthMethod.CLAUDE_OAUTH -> auth.claude?.email
                 AuthMethod.OPENAI_API_KEY -> auth.openAiKeyHint
                 AuthMethod.ANTHROPIC_API_KEY -> auth.anthropicKeyHint
+                AuthMethod.GOOGLE_OAUTH -> auth.google?.email
+                AuthMethod.GEMINI_API_KEY -> auth.geminiKeyHint
             }
             listOfNotNull(method.shortLabel(), info).joinToString(" · ")
         }
