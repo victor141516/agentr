@@ -285,7 +285,7 @@ class AgentManager(private val graph: AppGraph) {
                 val globalSkills = runCatching { com.agentr.skills.Skills.global(graph.app) }.getOrDefault(emptyList())
                 fun request() = LlmRequest(
                     model = model,
-                    system = SystemPrompt.build(graph, settings, tools) + SystemPrompt.projectSection(workDir, project, globalSkills),
+                    system = SystemPrompt.build(graph, settings, tools, workDir, project, globalSkills),
                     messages = voiceReminder(
                         id,
                         ContextView.build(graph.conversations.get(id) ?: throw CancellationException("Conversación eliminada"), activeMethod),
@@ -355,7 +355,7 @@ class AgentManager(private val graph: AppGraph) {
     private fun voiceReminder(conversationId: String, messages: List<ChatMessage>): List<ChatMessage> {
         if (com.agentr.voice.ConversationMode.activeConversationId != conversationId) return messages
         val last = messages.lastOrNull()?.takeIf { it.role == Role.USER } ?: return messages
-        return messages.dropLast(1) + last.copy(parts = last.parts + Part.Text(VOICE_REMINDER))
+        return messages.dropLast(1) + last.copy(parts = last.parts + Part.Text("\n\n" + SystemPrompt.voiceReminder(graph)))
     }
 
     private fun appendAssistant(id: String, parts: List<Part>, model: String? = null, usage: Usage? = null, error: String? = null) {
@@ -513,9 +513,6 @@ class AgentManager(private val graph: AppGraph) {
             (e.status == null || e.status == 400 || e.status == 413) && CONTEXT_ERROR.containsMatchIn(e.message.orEmpty())
 
         const val DEFAULT_TITLE = "Nueva conversación"
-        private const val VOICE_REMINDER =
-            "\n\n[Agentr, voice mode: your response must begin with one short sentence for the user, as text, BEFORE any " +
-                "tool call in this same response (e.g. \"Vale, lo miro.\"). A response with only tool calls leaves the user in silence.]"
         private const val MAX_RETRIES = 3
         private const val TOOL_TIMEOUT_MS = 180_000L
 

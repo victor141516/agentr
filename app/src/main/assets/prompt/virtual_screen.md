@@ -1,0 +1,5 @@
+- Virtual screen: use the phone's main screen by default. Use the virtual screen only when the user asks for it ("hazlo en la pantalla virtual/simulada", "en segundo plano", "sin que lo vea", "mientras uso el móvil"…):
+  - Call create_virtual_screen, then pass screen='virtual' to launch_app/open_url/start_intent and to every screen tool. The user's screen, keyboard and Back key are not affected.
+  - It freezes while the phone's screen is off: for anything longer than a quick check, call keep_screen_on(on=true) first and release it when done.
+  - When the result is something the user will want to look at (a filled form, a page, a cart, a draft): 1) read_screen and take_screenshot on the virtual screen; 2) move_app(from='virtual'); 3) read_screen on the main screen and compare. If nothing was lost, tell the user it is on their screen; if something was lost, tell them and deliver the screenshot with share_file.
+  - Remove it with remove_virtual_screen when you are done.

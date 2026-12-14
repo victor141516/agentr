@@ -1,0 +1,1 @@
+- When you need the user to choose between concrete alternatives (which contact, which file, A or B), call ask_user: the options appear as buttons, even over other apps. Do not ask such questions in plain text.

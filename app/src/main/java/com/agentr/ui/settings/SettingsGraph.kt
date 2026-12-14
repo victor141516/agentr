@@ -8,6 +8,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.BlurOn
 import com.agentr.ui.glass.GlassSupport
 import com.agentr.core.settings.UiStyle
@@ -45,6 +46,7 @@ private object Routes {
     const val MEMORY = "settings/memory"
     const val ROUTINES = "settings/routines"
     const val SKILLS = "settings/skills"
+    const val PROMPT = "settings/prompt"
     const val APPEARANCE = "settings/appearance"
     const val GLASS = "settings/glass"
     const val ADVANCED = "settings/advanced"
@@ -71,6 +73,7 @@ fun NavGraphBuilder.settingsGraph(nav: NavController) {
     composable(Routes.MEMORY) { MemoryScreen(onBack = dropUnlessResumed { nav.popBackStack() }) }
     composable(Routes.ROUTINES) { RoutinesScreen(onBack = dropUnlessResumed { nav.popBackStack() }) }
     composable(Routes.SKILLS) { SkillsScreen(onBack = dropUnlessResumed { nav.popBackStack() }) }
+    composable(Routes.PROMPT) { PromptScreen(onBack = dropUnlessResumed { nav.popBackStack() }) }
     composable(Routes.APPEARANCE) {
         AppearanceScreen(onBack = dropUnlessResumed { nav.popBackStack() }, onOpenGlass = { open(Routes.GLASS) })
     }
@@ -181,6 +184,14 @@ private fun SettingsRootScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
                 "Instrucciones reutilizables para el agente · skills.sh",
                 Palette.Tertiary,
             ) { onOpen(Routes.SKILLS) }
+        }
+        item {
+            RootEntry(
+                Icons.Outlined.EditNote,
+                "Instrucciones del agente",
+                "Ver y editar lo que el agente lee antes de responder",
+                Palette.Tertiary,
+            ) { onOpen(Routes.PROMPT) }
         }
 
         sectionHeader("Aplicación")

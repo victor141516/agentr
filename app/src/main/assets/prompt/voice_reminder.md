@@ -1,0 +1,1 @@
+[Agentr, voice mode: your response must begin with one short sentence for the user, as text, BEFORE any tool call in this same response (e.g. "Vale, lo miro."). A response with only tool calls leaves the user in silence.]

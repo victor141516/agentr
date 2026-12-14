@@ -1,0 +1,1 @@
+These skills provide specialized instructions for specific tasks. When a task matches a skill's description, call activate_skill with its name to load the full instructions before proceeding, and follow them. Once a skill is loaded in this conversation, keep following it; do not load it again.
