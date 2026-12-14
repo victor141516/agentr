@@ -104,14 +104,21 @@ private val launchApp = tool(
     title = "Abrir aplicación",
     category = APPS,
     description = "Open an installed app by package name or by (fuzzy) app name, e.g. 'WhatsApp' or 'com.whatsapp'. After launching, use the screen tools to see and operate it.",
-    parameters = schema { string("app", "Package name or app name", required = true) },
-    summary = { a -> "Abrir ${a.str("app")}" },
+    parameters = schema {
+        string("app", "Package name or app name", required = true)
+        string("screen", "Where to open it: 'main' (the phone's screen, default) or 'virtual' (the agent's simulated screen; create it first with create_virtual_screen).", enum = listOf("main", "virtual"))
+    },
+    summary = { a -> "Abrir ${a.str("app")}" + if (a.str("screen") == "virtual") " en la pantalla virtual" else "" },
 ) { args ->
     val app = io { requireApp(args.reqStr("app")) }
     val pm = context.packageManager
     val intent = pm.getLaunchIntentForPackage(app.packageName)
         ?: pm.getLeanbackLaunchIntentForPackage(app.packageName)
         ?: fail("${app.label} (${app.packageName}) has no launchable activity.")
+    if (com.agentr.tools.screen.isVirtual(args)) {
+        com.agentr.tools.screen.startOnVirtual(context, intent)
+        return@tool ok("Launched ${app.label} (${app.packageName}) on the virtual screen. Use the screen tools with screen='virtual'.")
+    }
     context.launchActivity(intent)
     ok("Launched ${app.label} (${app.packageName}).")
 }
@@ -124,13 +131,19 @@ private val openUrl = tool(
     parameters = schema {
         string("url", "URL or URI to open; 'https://' is added when there is no scheme", required = true)
         string("package", "Optional package name of the app that should open it")
+        string("screen", "Where to open it: 'main' (the phone's screen, default) or 'virtual' (the agent's simulated screen; create it first with create_virtual_screen).", enum = listOf("main", "virtual"))
     },
-    summary = { a -> "Abrir ${a.str("url")}" },
+    summary = { a -> "Abrir ${a.str("url")}" + if (a.str("screen") == "virtual") " en la pantalla virtual" else "" },
 ) { args ->
     val raw = args.reqStr("url").trim()
     val uri = Uri.parse(if (Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:").containsMatchIn(raw)) raw else "https://$raw")
     val pkg = args.str("package")?.takeIf { it.isNotBlank() }
     val intent = Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
+    if (com.agentr.tools.screen.isVirtual(args)) {
+        pkg?.let(intent::setPackage)
+        com.agentr.tools.screen.startOnVirtual(context, intent)
+        return@tool ok("Opened $uri on the virtual screen${pkg?.let { " with $it" }.orEmpty()}. Use the screen tools with screen='virtual'.")
+    }
     if (pkg == null) {
         context.launchActivity(intent)
         return@tool ok("Opened $uri.")
@@ -159,6 +172,7 @@ private val startIntent = tool(
         stringArray("categories", "Intent categories, e.g. android.intent.category.BROWSABLE")
         obj("extras", "Extras as a JSON object of string/number/boolean/string-array values")
         stringArray("flags", "Additional flags by name, e.g. FLAG_ACTIVITY_CLEAR_TOP or CLEAR_TASK")
+        string("screen", "Where to open it: 'main' (the phone's screen, default) or 'virtual' (the agent's simulated screen; create it first with create_virtual_screen).", enum = listOf("main", "virtual"))
     },
     summary = { a -> "Lanzar intent ${listOfNotNull(a.str("action"), a.str("data"), a.str("package") ?: a.str("component")).joinToString(" ")}" },
 ) { args ->
@@ -184,6 +198,10 @@ private val startIntent = tool(
     args.strList("flags")?.forEach { intent.addFlags(intentFlag(it)) }
     if (intent.action == null && intent.component == null && intent.`package` == null && intent.data == null) {
         fail("Provide at least an action, data, package or component.")
+    }
+    if (com.agentr.tools.screen.isVirtual(args)) {
+        com.agentr.tools.screen.startOnVirtual(context, intent)
+        return@tool ok("Started on the virtual screen: ${intent.toUri(0)}")
     }
     context.launchActivity(intent)
     ok("Started activity for intent: ${intent.toUri(0)}")

@@ -311,9 +311,11 @@ class AgentManager(private val graph: AppGraph) {
                 val toolMessageId = UUID.randomUUID().toString()
                 val results = mutableListOf<Part.ToolResult>()
                 for (call in calls) {
-                    com.agentr.voice.ConversationMode.awaitScreenFree(call.name)
+                    // On the agent's virtual screen nothing touches the phone's own screen: no wake/unlock, no overlay.
+                    val onVirtual = Regex("\"screen\"\\s*:\\s*\"virtual\"").containsMatchIn(call.arguments)
+                    if (!onVirtual) com.agentr.voice.ConversationMode.awaitScreenFree(call.name)
                     com.agentr.voice.VoiceTrace.mark("tool_start", call.name)
-                    val screenProblem = com.agentr.device.ScreenGuard.prepare(graph.app, call.name)
+                    val screenProblem = if (onVirtual) null else com.agentr.device.ScreenGuard.prepare(graph.app, call.name)
                     results += if (screenProblem != null) {
                         Part.ToolResult(call.id, call.name, screenProblem, isError = true, status = ToolStatus.ERROR)
                     } else executeTool(id, call, settings)

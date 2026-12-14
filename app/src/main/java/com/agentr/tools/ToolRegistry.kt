@@ -18,7 +18,7 @@ import com.agentr.tools.web.webTools
 /** Every tool the agent can use, in category order. Tools get the graph at run time through [ToolContext]. */
 class ToolRegistry {
     val all: List<AgentTool> = (
-        screenTools() + appTools() + communicationTools() + fileTools() + systemTools() + shellTools() +
+        screenTools() + com.agentr.tools.screen.virtualScreenTools() + appTools() + communicationTools() + fileTools() + systemTools() + shellTools() +
             productivityTools() + notificationTools() + mediaTools() + webTools() + memoryTools() + interactionTools() + com.agentr.tools.skills.skillTools() +
             conversationTools()
         ).also { tools ->

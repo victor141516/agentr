@@ -264,9 +264,13 @@ object ScreenSession {
         private set
     @Volatile var screenshot: ScreenshotInfo? = null
         private set
+    /** Whether [snapshot] was read from the agent's virtual screen (element ids only work on the screen they came from). */
+    @Volatile var virtual: Boolean = false
+        private set
 
-    fun remember(snapshot: ScreenSnapshot) {
+    fun remember(snapshot: ScreenSnapshot, virtual: Boolean = false) {
         this.snapshot = snapshot
+        this.virtual = virtual
     }
 
     fun remember(info: ScreenshotInfo) {

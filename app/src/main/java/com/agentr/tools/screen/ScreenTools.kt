@@ -49,7 +49,17 @@ private const val COORDINATES_NOTE =
     "Coordinates are screen pixels (as in read_screen/ocr_screen). To use a point measured on the last screenshot, " +
         "pass image_x/image_y instead; it is converted with the screenshot's scale."
 
-private fun ToolContext.controller(): ScreenController = ScreenControl.resolve(context, settings.controlMode)
+/** "main" (the phone's screen, default) or "virtual" (the agent's simulated screen, see create_virtual_screen). */
+internal fun isVirtual(args: JsonObject): Boolean = args.str("screen")?.trim()?.lowercase() == "virtual"
+
+/** Controller for the screen named in the call's `screen` argument. */
+private fun ToolContext.controller(args: JsonObject): ScreenController {
+    if (!isVirtual(args)) return ScreenControl.resolve(context, settings.controlMode)
+    val info = com.agentr.device.VirtualScreen.require()
+    val shell = com.agentr.device.PrivilegedShell.available(context)
+        ?: fail("The virtual screen needs Shizuku (or root), which is not available now.")
+    return com.agentr.device.screen.VirtualScreenController(context, shell, info)
+}
 
 /** Waits for the UI to settle after an action and reports the foreground app. */
 private suspend fun ScreenController.finish(message: String): ToolOutput {
@@ -60,7 +70,11 @@ private suspend fun ScreenController.finish(message: String): ToolOutput {
 /** Injected input must reach the app, not Agentr's status pill. */
 private suspend fun <T> act(block: suspend () -> T): T = AgentAccessibilityService.withOverlayPassThrough(block)
 
+/** On the virtual screen there is no overlay to step around. */
+private suspend fun <T> act(args: JsonObject, block: suspend () -> T): T = if (isVirtual(args)) block() else act(block)
+
 private fun ToolContext.point(args: JsonObject, x: String, y: String, imageX: String, imageY: String): Point? {
+    val virtual = if (isVirtual(args)) com.agentr.device.VirtualScreen.require() else null
     val sx = args.double(x)
     val sy = args.double(y)
     val ix = args.double(imageX)
@@ -75,11 +89,20 @@ private fun ToolContext.point(args: JsonObject, x: String, y: String, imageX: St
         sx != null || sy != null || ix != null || iy != null -> fail("Pass both $x and $y (screen pixels) or both $imageX and $imageY (screenshot pixels).")
         else -> return null
     }
-    val screen = ScreenMetrics.bounds(context)
+    val screen = virtual?.let { android.graphics.Rect(0, 0, it.width, it.height) } ?: ScreenMetrics.bounds(context)
     if (point.x !in 0 until screen.width() || point.y !in 0 until screen.height()) {
         fail("Point (${point.x}, ${point.y}) is outside the ${screen.width()}x${screen.height()} screen. $COORDINATES_NOTE")
     }
     return point
+}
+
+/** An element id from the latest read, checking it was a read of the same screen. */
+private fun elementOn(args: JsonObject, id: Int): ScreenElement {
+    val virtual = isVirtual(args)
+    if (ScreenSession.virtual != virtual) {
+        fail("element_id $id comes from a read of the ${if (ScreenSession.virtual) "virtual" else "main"} screen; read the ${if (virtual) "virtual" else "main"} screen first (or pass the same screen).")
+    }
+    return ScreenSession.element(id)
 }
 
 private sealed interface Target {
@@ -88,7 +111,7 @@ private sealed interface Target {
 }
 
 private suspend fun ToolContext.target(args: JsonObject, controller: ScreenController): Target {
-    args.int("element_id")?.let { return Target.Element(ScreenSession.element(it)) }
+    args.int("element_id")?.let { return Target.Element(elementOn(args, it)) }
     args.str("text")?.takeIf { it.isNotBlank() }?.let { return findByText(it, controller) }
     point(args, "x", "y", "image_x", "image_y")?.let { return Target.At(it, "(${it.x}, ${it.y})") }
     fail("Pass element_id, text, x+y (screen pixels) or image_x+image_y (screenshot pixels).")
@@ -151,7 +174,12 @@ private fun targetLabel(args: JsonObject): String {
     return "la pantalla"
 }
 
+private fun SchemaBuilder.screenParam() {
+    string("screen", "Which screen: 'main' (the phone's, default) or 'virtual' (the agent's simulated screen from create_virtual_screen).", enum = listOf("main", "virtual"))
+}
+
 private fun SchemaBuilder.targetParams(verb: String) {
+    screenParam()
     integer("element_id", "Element id from the latest read_screen/find_elements/annotated screenshot. Preferred.")
     string("text", "Visible text or content description of the element to $verb (case/accent-insensitive; exact matches win). Uses OCR if the tree has no match.")
     number("x", "Screen X in pixels.")
@@ -177,11 +205,12 @@ private val readScreen = tool(
         Ids belong to this read: after the screen changes, read again before using ids.
     """.trimIndent(),
     parameters = schema {
+        screenParam()
         integer("max_elements", "Maximum element lines to return (default 150, max 500).")
     },
 ) { args ->
-    val snapshot = controller().snapshot()
-    ScreenSession.remember(snapshot)
+    val snapshot = controller(args).snapshot()
+    ScreenSession.remember(snapshot, isVirtual(args))
     ok(snapshot.render((args.int("max_elements") ?: 150).coerceIn(10, 500)))
 }
 
@@ -192,6 +221,7 @@ private val findElements = tool(
     description = "Reads the screen and returns only the elements whose text, content description, hint or view id contains the query " +
         "(case- and accent-insensitive), in read_screen's line format. Cheaper than read_screen on long screens. The ids are valid for tap/type_text/scroll.",
     parameters = schema {
+        screenParam()
         string("query", "Text to look for.", required = true)
         boolean("interactive_only", "Only return elements that can be tapped, typed into, toggled or scrolled.")
     },
@@ -199,8 +229,8 @@ private val findElements = tool(
 ) { args ->
     val query = args.reqStr("query")
     val q = normalizeName(query)
-    val snapshot = controller().snapshot()
-    ScreenSession.remember(snapshot)
+    val snapshot = controller(args).snapshot()
+    ScreenSession.remember(snapshot, isVirtual(args))
     val interactiveOnly = args.bool("interactive_only") ?: false
     val matches = snapshot.elements
         .filter { (!interactiveOnly || it.interactive) && it.matchScore(q) > 0 }
@@ -222,6 +252,7 @@ private val takeScreenshot = tool(
         "insufficient (games, canvas, images, visual layout). The reply states the image size, the real screen size and the scale; " +
         "tap/swipe take screen pixels, or image_x/image_y measured on this image.",
     parameters = schema {
+        screenParam()
         boolean("annotate", "Draw numbered boxes on interactive elements (default from the user's settings).")
     },
     summary = { "Captura de pantalla" },
@@ -229,12 +260,12 @@ private val takeScreenshot = tool(
     if (!settings.visionEnabled) {
         fail("Screenshots for the model are turned off in the user's settings (vision). Use read_screen for the element tree or ocr_screen for the visible text.")
     }
-    val controller = controller()
+    val controller = controller(args)
     val annotate = args.bool("annotate") ?: settings.annotateScreenshots
     var marksNote: String? = null
     val snapshot: ScreenSnapshot? = if (annotate) {
         try {
-            controller.snapshot().also(ScreenSession::remember)
+            controller.snapshot().also { ScreenSession.remember(it, isVirtual(args)) }
         } catch (e: ToolException) {
             marksNote = "Element boxes unavailable: ${e.message}"
             null
@@ -271,10 +302,10 @@ private val ocrScreen = tool(
     category = ToolCategory.SCREEN,
     description = "Recognises the text visible on screen with on-device OCR (Latin script) and returns each line with its center and size in " +
         "screen pixels, ready for tap x/y. Use it when read_screen misses text (games, canvas, images, some web views) or vision is off.",
-    parameters = schema(),
+    parameters = schema { screenParam() },
     summary = { "Leer el texto de la pantalla" },
-) {
-    val lines = ocr(controller())
+) { args ->
+    val lines = ocr(controller(args))
     if (lines.isEmpty()) {
         ok("No text recognised on screen.")
     } else {
@@ -303,9 +334,9 @@ private val tap = tool(
     parameters = schema { targetParams("tap") },
     summary = { "Tocar ${targetLabel(it)}" },
 ) { args ->
-    val controller = controller()
+    val controller = controller(args)
     val target = target(args, controller)
-    val message = act {
+    val message = act(args) {
         when (target) {
             is Target.Element -> "Tapped [${target.element.id}] «${target.element.shortLabel}» (${controller.click(target.element)})."
             is Target.At -> {
@@ -325,9 +356,9 @@ private val longPress = tool(
     parameters = schema { targetParams("long-press") },
     summary = { "Mantener pulsado ${targetLabel(it)}" },
 ) { args ->
-    val controller = controller()
+    val controller = controller(args)
     val target = target(args, controller)
-    val message = act {
+    val message = act(args) {
         when (target) {
             is Target.Element -> "Long-pressed [${target.element.id}] «${target.element.shortLabel}» (${controller.longClick(target.element)})."
             is Target.At -> {
@@ -347,12 +378,12 @@ private val doubleTap = tool(
     parameters = schema { targetParams("double-tap") },
     summary = { "Doble toque en ${targetLabel(it)}" },
 ) { args ->
-    val controller = controller()
+    val controller = controller(args)
     val (point, label) = when (val target = target(args, controller)) {
         is Target.Element -> Point(target.element.centerX, target.element.centerY) to "[${target.element.id}] «${target.element.shortLabel}»"
         is Target.At -> target.point to target.label
     }
-    act { controller.doubleTap(point.x, point.y) }
+    act(args) { controller.doubleTap(point.x, point.y) }
     controller.finish("Double-tapped $label.")
 }
 
@@ -364,6 +395,7 @@ private val typeText = tool(
         "Inserts at the cursor unless clear=true replaces the content. submit=true presses the keyboard's enter/search/send action afterwards. " +
         "Full Unicode is supported. To send a chat message, prefer tapping the app's send button after typing if submit does not send.",
     parameters = schema {
+        screenParam()
         string("text", "Text to type. May be empty with clear=true to just empty the field.")
         integer("element_id", "Text field to type into (from read_screen). Optional when a field is already focused.")
         boolean("clear", "Replace the field's current content instead of inserting (default false).")
@@ -377,9 +409,9 @@ private val typeText = tool(
     val text = args.str("text").orEmpty()
     val clear = args.bool("clear") ?: false
     if (text.isEmpty() && !clear) fail("Pass the text to type (or clear=true to empty the field).")
-    val element = args.int("element_id")?.let(ScreenSession::element)
-    val controller = controller()
-    val message = act { controller.typeText(text, element, clear, args.bool("submit") ?: false) }
+    val element = args.int("element_id")?.let { elementOn(args, it) }
+    val controller = controller(args)
+    val message = act(args) { controller.typeText(text, element, clear, args.bool("submit") ?: false) }
     controller.finish(message)
 }
 
@@ -390,6 +422,7 @@ private val swipe = tool(
     description = "Swipes from (x1,y1) to (x2,y2) in screen pixels, or from (image_x1,image_y1) to (image_x2,image_y2) on the last screenshot. " +
         "Use for carousels, sliders, drag gestures and pull-to-refresh; for lists prefer scroll. Short durations fling, long ones drag.",
     parameters = schema {
+        screenParam()
         number("x1", "Start X (screen pixels).")
         number("y1", "Start Y (screen pixels).")
         number("x2", "End X (screen pixels).")
@@ -413,8 +446,8 @@ private val swipe = tool(
     val from = point(args, "x1", "y1", "image_x1", "image_y1") ?: fail("Pass x1/y1 (or image_x1/image_y1).")
     val to = point(args, "x2", "y2", "image_x2", "image_y2") ?: fail("Pass x2/y2 (or image_x2/image_y2).")
     val duration = (args.long("duration_ms") ?: 300L).coerceIn(50L, 10_000L)
-    val controller = controller()
-    act { controller.swipe(from.x, from.y, to.x, to.y, duration) }
+    val controller = controller(args)
+    act(args) { controller.swipe(from.x, from.y, to.x, to.y, duration) }
     controller.finish("Swiped from (${from.x}, ${from.y}) to (${to.x}, ${to.y}) in $duration ms.")
 }
 
@@ -426,6 +459,7 @@ private val scroll = tool(
         "'right' shows what is further right. Pass element_id of a scrollable element (or any element inside it) to scroll that one; " +
         "otherwise the largest scrollable area is used. Then read_screen to see the new items.",
     parameters = schema {
+        screenParam()
         string("direction", "Which content to reveal.", required = true, enum = ScrollDirection.entries.map { it.name.lowercase() })
         integer("element_id", "Scrollable element (or a child of it) from read_screen.")
     },
@@ -441,9 +475,9 @@ private val scroll = tool(
     val raw = args.reqStr("direction")
     val direction = ScrollDirection.entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) }
         ?: fail("direction must be up, down, left or right.")
-    val element = args.int("element_id")?.let(ScreenSession::element)
-    val controller = controller()
-    val message = act { controller.scroll(direction, element) }
+    val element = args.int("element_id")?.let { elementOn(args, it) }
+    val controller = controller(args)
+    val message = act(args) { controller.scroll(direction, element) }
     controller.finish(message)
 }
 
@@ -456,6 +490,7 @@ private val pressKey = tool(
         "use take_screenshot to see the screen yourself), text keys (enter, delete = backspace, forward_delete, tab, escape, space), dpad keys, " +
         "volume and media keys. Volume/media keys work without screen control.",
     parameters = schema {
+        screenParam()
         string("key", "Key or action to press.", required = true, enum = DeviceKey.entries.map { it.id })
     },
     summary = { args -> args.str("key")?.let(DeviceKey::byId)?.let { "Pulsar ${it.spanish}" } ?: "Pulsar tecla" },
@@ -465,8 +500,8 @@ private val pressKey = tool(
     if (key.isLocal) {
         ok(key.performLocal(context))
     } else {
-        val controller = controller()
-        val message = act { controller.pressKey(key) }
+        val controller = controller(args)
+        val message = act(args) { controller.pressKey(key) }
         controller.finish(message)
     }
 }
@@ -478,6 +513,7 @@ private val waitTool = tool(
     description = "Waits for the UI: either a fixed number of seconds (loading, animations), or until some text appears on screen (until_text, " +
         "polled every ~0.8 s, up to `seconds`, default 10). Returns whether the text appeared and the element that matched.",
     parameters = schema {
+        screenParam()
         number("seconds", "Seconds to wait, or the maximum wait with until_text (max 30).")
         string("until_text", "Stop as soon as an element (or OCR text, on screens without a tree) containing this text is visible.")
     },
@@ -491,20 +527,20 @@ private val waitTool = tool(
     if (untilText == null) {
         delay((seconds * 1000).toLong())
         val app = try {
-            controller().foregroundApp().describe()
+            controller(args).foregroundApp().describe()
         } catch (_: ToolException) {
             null
         }
         ok("Waited ${secondsLabel(seconds)} s." + (app?.let { "\nForeground app: $it" } ?: ""))
     } else {
-        waitForText(controller(), untilText, seconds)
+        waitForText(controller(args), untilText, seconds, isVirtual(args))
     }
 }
 
 private const val POLL_MS = 800L
 
 /** Polls the tree (OCR when the tree is empty or unreadable) until [text] shows up or [seconds] pass. */
-private suspend fun waitForText(controller: ScreenController, text: String, seconds: Double): ToolOutput {
+private suspend fun waitForText(controller: ScreenController, text: String, seconds: Double, virtual: Boolean): ToolOutput {
     val q = normalizeName(text)
     val timeoutMs = (seconds * 1000).toLong()
     val start = System.currentTimeMillis()
@@ -526,7 +562,7 @@ private suspend fun waitForText(controller: ScreenController, text: String, seco
         } else null
         val elapsed = System.currentTimeMillis() - start
         if (found != null) {
-            if (snapshot != null && element != null) ScreenSession.remember(snapshot)
+            if (snapshot != null && element != null) ScreenSession.remember(snapshot, virtual)
             val app = snapshot?.app ?: controller.foregroundApp()
             return ok("«$text» appeared after ${secondsLabel(elapsed / 1000.0)} s: $found\nForeground app: ${app.describe()}")
         }
@@ -544,10 +580,10 @@ private val getCurrentApp = tool(
     title = "App en primer plano",
     category = ToolCategory.SCREEN,
     description = "Returns the app (package, name) and activity currently in the foreground.",
-    parameters = schema(),
+    parameters = schema { screenParam() },
     summary = { "Ver la app en primer plano" },
-) {
-    val app = controller().foregroundApp()
+) { args ->
+    val app = controller(args).foregroundApp()
     val pkg = app.packageName ?: return@tool ok("The foreground app could not be determined.")
     val name = runCatching {
         context.packageManager.run { getApplicationLabel(getApplicationInfo(pkg, 0)).toString() }
