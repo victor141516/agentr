@@ -1,24 +1,32 @@
 package com.agentr.agent
 
 import android.content.Context
+import android.util.Log
+import com.samskivert.mustache.Mustache
+import com.samskivert.mustache.MustacheException
 import java.io.File
+import java.io.StringReader
 
 /**
  * The agent's instructions as editable text files. The defaults ship in the APK (the .md files of assets/prompt); a file with the
  * same name in the app's private storage (filesDir/prompt/) overrides it, so the user or the agent can edit the
  * instructions without rebuilding. Private storage on purpose: other apps must not be able to rewrite them.
  *
- * Template syntax (a minimal Mustache subset):
- * - `{{name}}` inserts a value (empty when missing).
+ * The files are Mustache templates, rendered by JMustache without HTML escaping:
+ * - `{{name}}` inserts a value (empty when missing or null).
  * - `{{> file}}` inserts the file `file.md` of this folder, itself rendered as a template.
- * - `{{#flag}}…{{/flag}}` keeps its content when `flag` is truthy (true or a non-blank string); `{{^flag}}…{{/flag}}`
- *   when it is not.
+ * - `{{#flag}}…{{/flag}}` keeps its content when `flag` is true or a non-empty string; `{{^flag}}…{{/flag}}` when it is not.
  * - `{{! …}}` is a comment.
- * A line left empty by a block or a comment tag alone is dropped, so templates can be laid out one tag per line.
+ * A line holding only a block, comment or include tag is dropped (Mustache "standalone" tags), so templates are laid out
+ * one tag per line; an include alone on its line becomes the whole file. Every included file is read as ending in exactly
+ * one line break, whatever the file ends with, so an include never runs into the next line nor leaves a blank one.
  */
 object PromptTemplates {
     const val DIR = "prompt"
-    private const val MAX_DEPTH = 8
+    private const val LOG_TAG = "PromptTemplates"
+
+    /** Includes loaded by one render; a file that includes itself would otherwise recurse until the stack overflows. */
+    private const val MAX_INCLUDES = 64
 
     fun userDir(context: Context) = File(context.filesDir, DIR)
 
@@ -43,70 +51,28 @@ object PromptTemplates {
     /** Back to the text shipped with the app. */
     fun reset(context: Context, name: String) = File(userDir(context), "$name.md").delete()
 
-    fun render(context: Context, name: String, values: Map<String, Any?>): String =
-        render(read(context, name), values, { read(context, it) }, 0).trim()
-
-    private val TAG = Regex("""\{\{([#^/>!]?)\s*([^}]*?)\s*}}""")
-
-    private fun truthy(v: Any?): Boolean = when (v) {
-        null -> false
-        is Boolean -> v
-        is String -> v.isNotBlank()
-        is Collection<*> -> v.isNotEmpty()
-        else -> true
+    /**
+     * Renders the template [name] with [values]. An edited copy that does not parse falls back to the texts shipped with
+     * the app, so a bad edit cannot leave the agent unable to answer.
+     */
+    fun render(context: Context, name: String, values: Map<String, Any?>): String = try {
+        render(name, values) { read(context, it) }
+    } catch (e: MustacheException) {
+        Log.w(LOG_TAG, "Template '$name' failed with the edited files, using the defaults: ${e.message}")
+        render(name, values) { default(context, it).orEmpty() }
     }
 
-    private fun render(template: String, values: Map<String, Any?>, include: (String) -> String, depth: Int): String {
-        if (depth > MAX_DEPTH) return ""
-        val out = StringBuilder()
-        var i = 0
-        while (i < template.length) {
-            val m = TAG.find(template, i)
-            if (m == null) { out.append(template, i, template.length); break }
-            out.append(template, i, m.range.first)
-            val kind = m.groupValues[1]
-            val key = m.groupValues[2]
-            var next = m.range.last + 1
-            when (kind) {
-                "!" -> next = dropLineIfAlone(template, out, next)
-                ">" -> out.append(render(include(key), values, include, depth + 1).trimEnd('\n'))
-                "#", "^" -> {
-                    val (body, after) = section(template, next, key)
-                    if (truthy(values[key]) == (kind == "#")) out.append(render(body, values, include, depth + 1))
-                    next = dropLineIfAlone(template, out, after)
-                }
-                "/" -> next = dropLineIfAlone(template, out, next) // stray closing tag
-                else -> out.append(values[key]?.toString().orEmpty())
+    /** Renders [name] reading every file, the template and its includes, through [load]. */
+    internal fun render(name: String, values: Map<String, Any?>, load: (String) -> String): String {
+        var includes = 0
+        val compiler = Mustache.compiler()
+            .escapeHTML(false)
+            .emptyStringIsFalse(true)
+            .defaultValue("")
+            .withLoader { include ->
+                if (++includes > MAX_INCLUDES) throw MustacheException("More than $MAX_INCLUDES includes: does '$include' include itself?")
+                StringReader(load(include).trimEnd('\n') + "\n")
             }
-            i = next
-        }
-        return out.toString()
-    }
-
-    /** The body of the section opened just before [from], and the index after its matching `{{/key}}`. */
-    private fun section(template: String, from: Int, key: String): Pair<String, Int> {
-        var depth = 1
-        var i = from
-        while (true) {
-            val m = TAG.find(template, i) ?: return template.substring(from) to template.length
-            if (m.groupValues[2] == key) {
-                when (m.groupValues[1]) {
-                    "#", "^" -> depth++
-                    "/" -> if (--depth == 0) return template.substring(from, m.range.first) to m.range.last + 1
-                }
-            }
-            i = m.range.last + 1
-        }
-    }
-
-    /** When a tag stood alone on its line, skip the line break after it (and the indentation before it). */
-    private fun dropLineIfAlone(template: String, out: StringBuilder, after: Int): Int {
-        val lineStart = out.lastIndexOf("\n") + 1
-        val before = out.substring(lineStart)
-        val restEnd = template.indexOf('\n', after).let { if (it < 0) template.length else it }
-        val rest = template.substring(after, restEnd)
-        if (before.isNotBlank() || rest.isNotBlank()) return after
-        out.setLength(lineStart)
-        return if (restEnd < template.length) restEnd + 1 else restEnd
+        return compiler.compile(load(name)).execute(values).trim()
     }
 }

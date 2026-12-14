@@ -17,6 +17,7 @@ mlkitText = "19.0.1"
 browser = "1.9.0"
 mediaCompat = "1.7.1"
 backdrop = "1.0.6"
+jmustache = "1.17"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
@@ -42,6 +43,8 @@ kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serializa
 androidx-media = { module = "androidx.media:media", version.ref = "mediaCompat" }
 # Liquid Glass (backdrop blur + AGSL lens). 1.0.x matches Kotlin 2.2 / AGP 8.13; 2.0.x needs Kotlin 2.4.
 kyant-backdrop = { module = "io.github.kyant0:backdrop", version.ref = "backdrop" }
+# Mustache renderer for the agent's instruction templates (assets/prompt). Pure Java, no runtime dependencies.
+jmustache = { module = "com.samskivert:jmustache", version.ref = "jmustache" }
 shizuku-api = { module = "dev.rikka.shizuku:api", version.ref = "shizuku" }
 shizuku-provider = { module = "dev.rikka.shizuku:provider", version.ref = "shizuku" }
 # Unbundled: the OCR model is provided by Google Play services instead of shipping ~12 MB inside the APK.

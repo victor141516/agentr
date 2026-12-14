@@ -82,6 +82,7 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.coil.compose)
     implementation(libs.kotlinx.serialization.json)
+    implementation(libs.jmustache)
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
     implementation(libs.mlkit.text)
