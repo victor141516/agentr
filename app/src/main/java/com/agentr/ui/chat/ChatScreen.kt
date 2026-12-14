@@ -46,6 +46,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -657,6 +658,17 @@ private fun MessageList(
             }
         }.asReversed()
     }
+    // Streaming grows the live block at the bottom. The list is bottom-anchored, so at the very end it follows the text
+    // by itself; when the user has scrolled up into the live block, compensate the growth so what they read stays put
+    // instead of being pushed up. Scrolled further up (live block off-screen) nothing moves anyway.
+    var liveHeight by remember { mutableIntStateOf(0) }
+    val followScope = rememberCoroutineScope()
+    fun onLiveResized(height: Int) {
+        val delta = height - liveHeight
+        liveHeight = height
+        val readingLive = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset > 0
+        if (delta > 0 && readingLive) followScope.launch { listState.scrollBy(delta.toFloat()) }
+    }
     LazyColumn(
         state = listState,
         reverseLayout = true,
@@ -679,10 +691,11 @@ private fun MessageList(
                     haptics = settings.haptics,
                     onApproval = onApproval,
                     onAnswer = onAnswer,
-                    modifier = Modifier.padding(bottom = 8.dp),
+                    modifier = Modifier.padding(bottom = 8.dp).onSizeChanged { onLiveResized(it.height) },
                 )
             } else {
                 Spacer(Modifier.height(1.dp))
+                LaunchedEffect(Unit) { liveHeight = 0 }
             }
         }
         items(reversed, key = { it.key }, contentType = { it::class }) { item ->
