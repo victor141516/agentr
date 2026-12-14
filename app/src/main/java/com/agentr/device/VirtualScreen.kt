@@ -84,6 +84,20 @@ object VirtualScreen {
         return i
     }
 
+    /**
+     * The virtual screen only works while the phone's screen is on: Android puts it in the same power group, so with
+     * the screen off it freezes (black captures, empty tree, input lost). Fails with an explanation then.
+     */
+    fun requireAwake(context: Context) {
+        if (!context.getSystemService(android.os.PowerManager::class.java).isInteractive) {
+            throw ToolException(
+                "The phone's screen is off, and the virtual screen freezes with it (nothing can be read or touched there). " +
+                    "Wait until the user turns the screen on, or tell them. To avoid this during long work on the virtual " +
+                    "screen, call keep_screen_on(on=true) while the screen is still on, and release it when done.",
+            )
+        }
+    }
+
     suspend fun create(context: Context, conversationId: String): Info = withContext(Dispatchers.IO) {
         lock.withLock {
             current(conversationId)?.let { screens[conversationId]?.lastUse = System.currentTimeMillis(); return@withLock it }

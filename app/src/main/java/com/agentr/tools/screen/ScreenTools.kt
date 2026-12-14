@@ -56,6 +56,7 @@ internal fun isVirtual(args: JsonObject): Boolean = args.str("screen")?.trim()?.
 private fun ToolContext.controller(args: JsonObject): ScreenController {
     if (!isVirtual(args)) return ScreenControl.resolve(context, settings.controlMode)
     val info = com.agentr.device.VirtualScreen.require(conversationId)
+    com.agentr.device.VirtualScreen.requireAwake(context)
     val shell = com.agentr.device.PrivilegedShell.available(context)
         ?: fail("The virtual screen needs Shizuku (or root), which is not available now.")
     return com.agentr.device.screen.VirtualScreenController(context, shell, info)

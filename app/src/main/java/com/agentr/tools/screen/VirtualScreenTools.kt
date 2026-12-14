@@ -21,13 +21,14 @@ private val createVirtualScreen = tool(
     title = "Crear pantalla virtual",
     category = ToolCategory.SCREEN,
     description = "Create this conversation's virtual (simulated) screen: an invisible screen, the size of the phone's, where you open and drive " +
-        "apps while the user keeps using the phone normally (it never takes their keyboard or Back key focus, and it works even " +
-        "while the phone is locked). Use it ONLY when the user asks for it (\"hazlo en la pantalla virtual/simulada\", \"en segundo " +
+        "apps while the user keeps using the phone normally (it never takes their keyboard or Back key focus). It only works while the phone's screen is on: " +
+        "for long work there, call keep_screen_on first. Use it ONLY when the user asks for it (\"hazlo en la pantalla virtual/simulada\", \"en segundo " +
         "plano\", \"sin que lo vea\"). Then pass screen='virtual' to launch_app, open_url, start_intent and to every screen tool. " +
         "Remove it with remove_virtual_screen when done (it is removed by itself after 10 minutes unused). Needs Shizuku and Android 14+.",
     parameters = schema(),
     summary = { "Crear la pantalla virtual" },
 ) {
+    VirtualScreen.requireAwake(context)
     val info = VirtualScreen.create(context, conversationId)
     ok(
         "Virtual screen ready (${info.width}x${info.height} px, display ${info.displayId}). Pass screen='virtual' to open apps " +
@@ -90,6 +91,7 @@ private val moveApp = tool(
 /** `am start --display` for the virtual screen (apps open there only through the shell). */
 internal suspend fun startOnVirtual(context: Context, conversationId: String, intent: Intent): String {
     val info = VirtualScreen.require(conversationId)
+    VirtualScreen.requireAwake(context)
     val shell = PrivilegedShell.available(context) ?: fail("The virtual screen needs Shizuku (or root).")
     val cmd = buildString {
         append("am start --user 0 --display ").append(info.displayId).append(" -f 0x18000000")
