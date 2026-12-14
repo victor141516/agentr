@@ -58,7 +58,7 @@ import kotlin.math.roundToInt
 
 fun systemTools(): List<AgentTool> = listOf(
     deviceInfo, getDatetime, getVolume, setVolume, setRingerMode, setDoNotDisturb, flashlight, setBrightness,
-    clipboardSet, clipboardGet, getLocation, vibrate,
+    clipboardSet, clipboardGet, getLocation, vibrate, keepScreenOn,
 )
 
 private val SYSTEM = ToolCategory.SYSTEM
