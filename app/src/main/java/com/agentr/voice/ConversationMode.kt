@@ -227,12 +227,26 @@ object ConversationMode {
                                 val key = "conv-early-${m.id}"
                                 ReadAloud.speak(context, key, text, graph.settings.current.ttsVoice, graph.settings.current.ttsRatePercent)
                                 // Listen while it speaks (same barge-in as the final answer), without blocking new text.
-                                graph.scope.launch { listenWhileSpeaking(graph, key)?.let { pendingBargeIn = it } }
+                                if (thinkingCapture?.dictation?.partial?.value.isNullOrBlank()) {
+                                    graph.scope.launch { listenWhileSpeaking(graph, key)?.let { pendingBargeIn = it } }
+                                }
                             }
                         }
                 }
             }
+            val listening = launch { listenWhileThinking(graph, conversationId) }
             graph.agent.runs.first { it[conversationId] == null }
+            // The user was mid-phrase when the agent finished: that recording becomes their next turn.
+            val capture = thinkingCapture
+            listening.cancel()
+            if (capture != null) {
+                if (capture.dictation.partial.value.isNotBlank() && pendingBargeIn == null) {
+                    pendingBargeIn = capture
+                } else {
+                    capture.dictation.stop()
+                    capture.result.cancel()
+                }
+            }
             early.cancel()
             shown.cancel()
         }
@@ -249,6 +263,54 @@ object ConversationMode {
             ReadAloud.speak(context, key, answer, graph.settings.current.ttsVoice, graph.settings.current.ttsRatePercent)
             speakWithBargeIn(graph, conversationId, key)
             VoiceTrace.mark("tts_done")
+        }
+    }
+
+    /** Recording open while the agent thinks or works (see [listenWhileThinking]). */
+    @Volatile private var thinkingCapture: BargeIn? = null
+
+    /**
+     * While the agent thinks or works (not while it speaks: that has its own barge-in), keep listening (Claude only).
+     * Each phrase the user says is queued for after the agent's current step, like the chat's queue button; speech
+     * still in progress when the run ends becomes the next turn (handled by the caller).
+     */
+    private suspend fun listenWhileThinking(graph: AppGraph, conversationId: String) {
+        if (pickEngine(graph) != VoiceEngine.CLAUDE) return
+        while (true) {
+            ReadAloud.speaking.first { it == null }
+            if (pendingBargeIn != null) return
+            val dictation = CloudDictation(graph, VoiceEngine.CLAUDE)
+            val result = graph.scope.async { runCatching { dictation.run() }.getOrDefault("") }
+            thinkingCapture = BargeIn(dictation, result)
+            var lastText = ""
+            var lastChange = System.currentTimeMillis()
+            var complete = false
+            try {
+                while (!result.isCompleted) {
+                    delay(50)
+                    val text = dictation.partial.value
+                    val now = System.currentTimeMillis()
+                    if (text != lastText) { lastText = text; lastChange = now }
+                    // The agent started speaking before the user said anything: free the microphone for its barge-in.
+                    if (text.isBlank() && ReadAloud.speaking.value != null) { dictation.stop(); break }
+                    val ended = SENTENCE_END.containsMatchIn(text.trimEnd())
+                    val still = now - lastChange
+                    if (text.isNotBlank() && ((ended && still >= PUNCTUATED_STABLE_MS) || still >= UNPUNCTUATED_STABLE_MS)) {
+                        VoiceTrace.mark("stop", "fin de frase (mientras piensa)")
+                        complete = true
+                        dictation.finishNow()
+                    }
+                }
+                val said = result.await().trim()
+                if (complete && said.isNotBlank() && _state.value?.conversationId == conversationId) {
+                    VoiceTrace.mark("queued_voice", said)
+                    // Several phrases while it works pile up into one queued message.
+                    val before = graph.agent.pending.value[conversationId]
+                    graph.agent.queue(conversationId, if (before.isNullOrBlank()) said else "$before\n\n$said")
+                }
+            } finally {
+                thinkingCapture = null
+            }
         }
     }
 
