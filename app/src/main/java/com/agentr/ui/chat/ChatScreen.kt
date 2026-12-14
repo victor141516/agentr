@@ -342,6 +342,7 @@ fun ChatScreen(
     val density = androidx.compose.ui.platform.LocalDensity.current
 
     // The banners and the composer, shared by the Classic column and the Glass overlay.
+    val queuedMessage by vm.queued.collectAsStateWithLifecycle()
     val bottomArea: @Composable () -> Unit = {
         if (!authReady) {
             AuthBanner(onConnect = { onNavigate("settings/account") })
@@ -369,6 +370,9 @@ fun ChatScreen(
             onCancelDictation = vm::cancelDictation,
             onSend = { submit() },
             onStop = vm::stop,
+            queued = queuedMessage,
+            onQueue = { vm.queueComposer() },
+            onEditQueued = vm::editQueued,
             conversation = conversationState?.takeIf { it.conversationId == conversationId },
             onEndConversation = { ConversationMode.stop(null) },
             onInterruptConversation = ConversationMode::interrupt,

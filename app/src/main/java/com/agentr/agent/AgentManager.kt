@@ -102,6 +102,60 @@ class AgentManager(private val graph: AppGraph) {
 
     enum class Delivery { SENT, QUEUED }
 
+    private val _pending = MutableStateFlow<Map<String, String>>(emptyMap())
+
+    /**
+     * The message the user queued in the chat while the agent works (one per conversation). It goes into the
+     * conversation as soon as the current step ends (after the model's response and its tool calls), so the agent
+     * reads it in its next request; stopping the agent sends it at once instead.
+     */
+    val pending: StateFlow<Map<String, String>> = _pending.asStateFlow()
+
+    /** Queues [text] (replacing any queued one). Sent right away when the agent is not working. */
+    fun queue(conversationId: String, text: String) {
+        val t = text.trim()
+        if (t.isEmpty()) return
+        synchronized(jobs) {
+            if (isRunning(conversationId)) {
+                _pending.update { it + (conversationId to t) }
+                return
+            }
+        }
+        send(conversationId, t)
+    }
+
+    /** Takes the queued message back (to edit it in the composer); null when there was none. */
+    fun unqueue(conversationId: String): String? = synchronized(jobs) {
+        _pending.value[conversationId]?.also { _pending.update { it - conversationId } }
+    }
+
+    /**
+     * Stop button: with a message queued, cancels only what the agent is doing and sends that message right away;
+     * otherwise stops the agent.
+     */
+    fun stopOrSendQueued(conversationId: String) {
+        val job = jobs[conversationId]
+        if (_pending.value[conversationId] == null || job == null) {
+            stop(conversationId)
+            return
+        }
+        stopForQueued.add(conversationId)
+        job.cancel()
+    }
+
+    /** Conversations whose run was stopped to deliver the queued message (sent when the run unwinds). */
+    private val stopForQueued = java.util.Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
+
+    /** Inserts the queued message into the conversation as a user message (between steps of the agent). */
+    private fun deliverPending(conversationId: String): Boolean {
+        val text = synchronized(jobs) {
+            _pending.value[conversationId]?.also { _pending.update { it - conversationId } }
+        } ?: return false
+        val message = ChatMessage(UUID.randomUUID().toString(), Role.USER, listOf(Part.Text(text)), System.currentTimeMillis())
+        graph.conversations.update(conversationId) { c -> c.copy(messages = c.messages + message) }
+        return true
+    }
+
     /** Sends [text] now, or queues it to be sent as soon as the conversation's current run finishes. */
     fun sendOrQueue(conversationId: String, text: String): Delivery {
         if (text.isBlank()) return Delivery.SENT
@@ -240,11 +294,15 @@ class AgentManager(private val graph: AppGraph) {
                     questions.remove(conversationId)
                     Notifications.cancelPrompt(graph.app, conversationId)
                     // Voice/follow-up messages sent while this run was busy go out now, as one message.
-                    val pending = synchronized(jobs) {
+                    val (pending, queuedNow) = synchronized(jobs) {
                         jobs.remove(conversationId)
-                        _queued.value[conversationId]?.also { _queued.update { it - conversationId } }
+                        val voice = _queued.value[conversationId]?.also { _queued.update { it - conversationId } }
+                        val chat = _pending.value[conversationId]?.also { _pending.update { it - conversationId } }
+                        voice to chat
                     }
-                    if (pending != null) sendOrQueue(conversationId, pending.joinToString("\n\n"))
+                    stopForQueued.remove(conversationId)
+                    val next = listOfNotNull(queuedNow, pending?.joinToString("\n\n")).joinToString("\n\n")
+                    if (next.isNotBlank()) sendOrQueue(conversationId, next)
                 }
             }
             jobs[conversationId] = job
@@ -310,7 +368,11 @@ class AgentManager(private val graph: AppGraph) {
                 updateRun(id) { it.copy(draftText = "", draftReasoning = "") }
 
                 val calls = completed.parts.filterIsInstance<Part.ToolCall>()
-                if (calls.isEmpty()) break
+                if (calls.isEmpty()) {
+                    // The user queued a message meanwhile: keep going with it instead of ending the run.
+                    if (deliverPending(id)) continue
+                    break
+                }
                 val toolMessageId = UUID.randomUUID().toString()
                 val results = mutableListOf<Part.ToolResult>()
                 for (call in calls) {
@@ -329,6 +391,7 @@ class AgentManager(private val graph: AppGraph) {
                         else c.copy(messages = c.messages + msg)
                     }
                 }
+                deliverPending(id)
             }
             Notifications.finished(graph, id)
         } catch (e: CancellationException) {

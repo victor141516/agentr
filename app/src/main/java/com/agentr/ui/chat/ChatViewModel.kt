@@ -177,7 +177,29 @@ class ChatViewModel(private val graph: AppGraph, val conversationId: String) : V
         attachments.remove(uri)
     }
 
-    fun stop() = graph.agent.stop(conversationId)
+    /** Message queued while the agent works (shown above the composer), or null. */
+    val queued: StateFlow<String?> = graph.agent.pending.map { it[conversationId] }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, graph.agent.pending.value[conversationId])
+
+    /** Queues the composer text for when the agent finishes its current step (only one; replaces it). */
+    fun queueComposer(): Boolean {
+        val text = input.text.trim()
+        if (text.isEmpty() || queued.value != null) return false
+        graph.agent.queue(conversationId, text)
+        input = TextFieldValue("")
+        return true
+    }
+
+    /** Takes the queued message back into the composer to edit it (kept after what is already written). */
+    fun editQueued() {
+        val text = graph.agent.unqueue(conversationId) ?: return
+        val joined = if (input.text.isBlank()) text else text + "\n" + input.text
+        input = TextFieldValue(joined, TextRange(joined.length))
+    }
+
+    /** Stop button: with a queued message, interrupts the current work and sends it; otherwise stops. */
+    fun stop() = graph.agent.stopOrSendQueued(conversationId)
 
     fun regenerate() {
         if (run.value == null) graph.agent.regenerate(conversationId)

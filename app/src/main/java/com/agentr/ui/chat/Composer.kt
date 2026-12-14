@@ -1,5 +1,7 @@
 package com.agentr.ui.chat
 
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Schedule
 import android.net.Uri
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -92,6 +94,10 @@ fun Composer(
     onSend: () -> Unit,
     onStop: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Message queued while the agent works: shown above the field; [onEditQueued] brings it back to edit. */
+    queued: String? = null,
+    onQueue: () -> Unit = {},
+    onEditQueued: () -> Unit = {},
     /** Hands-free mode of this chat: the transcript shows in the field, the mic becomes the headset, sending is automatic. */
     conversation: ConversationMode.State? = null,
     onEndConversation: () -> Unit = {},
@@ -105,6 +111,9 @@ fun Composer(
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
         Column(Modifier.animateContentSize()) {
+            AnimatedVisibility(queued != null) {
+                QueuedMessage(queued.orEmpty(), onEditQueued)
+            }
             AnimatedVisibility(attachments.isNotEmpty()) {
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -200,6 +209,12 @@ fun Composer(
                         }
                     }
                 }
+                // While the agent works, a written message can be queued for when it finishes its current step.
+                AnimatedVisibility(running && conversation == null && dictation == null && value.text.isNotBlank() && queued == null) {
+                    IconButton(onClick = onQueue) {
+                        Icon(Icons.Rounded.Schedule, contentDescription = "Encolar mensaje", tint = MaterialTheme.colorScheme.primary)
+                    }
+                }
                 // In conversation mode sending is automatic; only "stop" is offered while the agent works.
                 if (conversation == null || running) FilledIconButton(
                     onClick = if (running) onStop else onSend,
@@ -213,11 +228,36 @@ fun Composer(
                     modifier = Modifier.size(48.dp),
                 ) {
                     AnimatedContent(running, transitionSpec = { scaleIn() togetherWith scaleOut() }, label = "sendStop") { isRunning ->
-                        if (isRunning) Icon(Icons.Rounded.Stop, contentDescription = "Detener")
+                        if (isRunning) Icon(
+                            Icons.Rounded.Stop,
+                            contentDescription = if (queued != null) "Detener y enviar el mensaje encolado" else "Detener",
+                        )
                         else Icon(Icons.Rounded.ArrowUpward, contentDescription = "Enviar")
                     }
                 }
             }
+        }
+    }
+}
+
+/** The queued message, first line only and in smaller type, with a button to take it back into the field. */
+@Composable
+private fun QueuedMessage(text: String, onEdit: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp),
+    ) {
+        Icon(Icons.Rounded.Schedule, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+        Text(
+            text.lineSequence().first(),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(horizontal = 8.dp).semantics { contentDescription = "Mensaje encolado: $text" },
+        )
+        IconButton(onClick = onEdit, modifier = Modifier.size(36.dp)) {
+            Icon(Icons.Rounded.Edit, contentDescription = "Quitar de la cola y editar", modifier = Modifier.size(18.dp))
         }
     }
 }
