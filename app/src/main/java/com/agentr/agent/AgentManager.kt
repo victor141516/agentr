@@ -286,7 +286,10 @@ class AgentManager(private val graph: AppGraph) {
                 fun request() = LlmRequest(
                     model = model,
                     system = SystemPrompt.build(graph, settings, tools) + SystemPrompt.projectSection(workDir, project, globalSkills),
-                    messages = ContextView.build(graph.conversations.get(id) ?: throw CancellationException("Conversación eliminada"), activeMethod),
+                    messages = voiceReminder(
+                        id,
+                        ContextView.build(graph.conversations.get(id) ?: throw CancellationException("Conversación eliminada"), activeMethod),
+                    ),
                     tools = tools.map { ToolSpec(it.name, it.description, it.parameters) },
                     reasoning = graph.models.effectiveReasoning(activeMethod, model, settings.reasoning),
                     maxOutputTokens = settings.maxOutputTokens,
@@ -342,6 +345,17 @@ class AgentManager(private val graph: AppGraph) {
         val draft = _runs.value[id]?.draftText.orEmpty()
         if (draft.isBlank() && !always) return
         appendAssistant(id, if (draft.isBlank()) emptyList() else listOf(Part.Text(draft)), error = error)
+    }
+
+    /**
+     * In voice conversation mode, the first step of a turn (the history ends with the user's message) gets a short
+     * reminder appended to that message, in the request only: the system prompt is long and the rule to open with a
+     * spoken sentence gets lost there, while the end of the last message is what the model weighs most.
+     */
+    private fun voiceReminder(conversationId: String, messages: List<ChatMessage>): List<ChatMessage> {
+        if (com.agentr.voice.ConversationMode.activeConversationId != conversationId) return messages
+        val last = messages.lastOrNull()?.takeIf { it.role == Role.USER } ?: return messages
+        return messages.dropLast(1) + last.copy(parts = last.parts + Part.Text(VOICE_REMINDER))
     }
 
     private fun appendAssistant(id: String, parts: List<Part>, model: String? = null, usage: Usage? = null, error: String? = null) {
@@ -499,6 +513,9 @@ class AgentManager(private val graph: AppGraph) {
             (e.status == null || e.status == 400 || e.status == 413) && CONTEXT_ERROR.containsMatchIn(e.message.orEmpty())
 
         const val DEFAULT_TITLE = "Nueva conversación"
+        private const val VOICE_REMINDER =
+            "\n\n[Agentr, voice mode: your response must begin with one short sentence for the user, as text, BEFORE any " +
+                "tool call in this same response (e.g. \"Vale, lo miro.\"). A response with only tool calls leaves the user in silence.]"
         private const val MAX_RETRIES = 3
         private const val TOOL_TIMEOUT_MS = 180_000L
 
