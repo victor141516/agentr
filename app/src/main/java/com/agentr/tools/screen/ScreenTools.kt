@@ -55,7 +55,7 @@ internal fun isVirtual(args: JsonObject): Boolean = args.str("screen")?.trim()?.
 /** Controller for the screen named in the call's `screen` argument. */
 private fun ToolContext.controller(args: JsonObject): ScreenController {
     if (!isVirtual(args)) return ScreenControl.resolve(context, settings.controlMode)
-    val info = com.agentr.device.VirtualScreen.require()
+    val info = com.agentr.device.VirtualScreen.require(conversationId)
     val shell = com.agentr.device.PrivilegedShell.available(context)
         ?: fail("The virtual screen needs Shizuku (or root), which is not available now.")
     return com.agentr.device.screen.VirtualScreenController(context, shell, info)
@@ -74,7 +74,7 @@ private suspend fun <T> act(block: suspend () -> T): T = AgentAccessibilityServi
 private suspend fun <T> act(args: JsonObject, block: suspend () -> T): T = if (isVirtual(args)) block() else act(block)
 
 private fun ToolContext.point(args: JsonObject, x: String, y: String, imageX: String, imageY: String): Point? {
-    val virtual = if (isVirtual(args)) com.agentr.device.VirtualScreen.require() else null
+    val virtual = if (isVirtual(args)) com.agentr.device.VirtualScreen.require(conversationId) else null
     val sx = args.double(x)
     val sy = args.double(y)
     val ix = args.double(imageX)

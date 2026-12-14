@@ -14,7 +14,7 @@ import java.lang.reflect.Method;
 
 /**
  * Agentr's virtual ("simulated") display, run as the ADB shell user through Shizuku:
- *   CLASSPATH=vdisp.dex app_process / VDisp <width> <height> <dpi>
+ *   CLASSPATH=vdisp.dex app_process / VDisp <width> <height> <dpi> [name]
  * Prints "display=<id>", then keeps the display alive until its stdin closes (Agentr releases the process) or it
  * receives a line "quit". Frames are discarded; screenshots are taken with `screencap -d`.
  *
@@ -55,6 +55,7 @@ public class VDisp {
         int w = Integer.parseInt(args[0]);
         int h = Integer.parseInt(args[1]);
         int dpi = Integer.parseInt(args[2]);
+        String name = args.length > 3 ? args[3] : "agentr-vd";
         Looper.prepareMainLooper();
         Context ctx = new ShellContext(systemContext());
         Constructor<DisplayManager> dmCtor = DisplayManager.class.getDeclaredConstructor(Context.class);
@@ -65,7 +66,7 @@ public class VDisp {
         int flags = PUBLIC | PRESENTATION | OWN_CONTENT_ONLY | SUPPORTS_TOUCH | ROTATES_WITH_CONTENT
             | DESTROY_CONTENT_WHEN_REMOVED | TRUSTED | OWN_DISPLAY_GROUP | ALWAYS_UNLOCKED | TOUCH_FEEDBACK_DISABLED
             | OWN_FOCUS | STEAL_TOP_FOCUS_DISABLED;
-        VirtualDisplay vd = dm.createVirtualDisplay("agentr-vd", w, h, dpi, reader.getSurface(), flags);
+        VirtualDisplay vd = dm.createVirtualDisplay(name, w, h, dpi, reader.getSurface(), flags);
         System.out.println("display=" + vd.getDisplay().getDisplayId());
         System.out.flush();
 

@@ -6,36 +6,43 @@ import android.view.WindowManager
 import com.agentr.tools.ToolException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 /**
- * The agent's virtual ("simulated") screen: an off-screen display where it can open and drive apps while the user
- * keeps using the phone. It is created by a small program (assets/vdisp.dex, source in tools/vdisplay) run as the
- * ADB shell user through Shizuku or root, and lives while that process does. It is trusted and always unlocked, and
- * never takes the input focus from the phone's screen.
+ * The agents' virtual ("simulated") screens: off-screen displays where an agent opens and drives apps while the user
+ * keeps using the phone. Each conversation has its own, so several agents can work at once without taking each
+ * other's screen. A screen is created by a small program (assets/vdisp.dex, source in tools/vdisplay) run as the ADB
+ * shell user through Shizuku or root, and lives while that process does. It is trusted, always unlocked (it keeps
+ * working with the phone's screen off and locked) and never takes the input focus from the phone's screen.
  *
- * Opening apps on a secondary display needs two developer settings; they are switched on while the screen exists and
- * restored when it is removed. It is removed by itself after [IDLE_MS] without use.
+ * Opening apps on a secondary display needs two developer settings: they are switched on while any virtual screen
+ * exists and restored when the last one is removed. A screen is removed by itself after [IDLE_MS] without use.
  */
 object VirtualScreen {
-    /** The virtual screen, when it exists. [layerId] is SurfaceFlinger's id, needed by `screencap -d`. */
+    /** One conversation's virtual screen. [layerId] is SurfaceFlinger's id, needed by `screencap -d`. */
     data class Info(val displayId: Int, val layerId: String?, val width: Int, val height: Int, val dpi: Int)
+
+    private class Entry(val process: Process, val info: Info) {
+        @Volatile var lastUse = System.currentTimeMillis()
+    }
 
     private const val IDLE_MS = 10 * 60_000L
     private val SETTINGS = listOf("force_resizable_activities", "force_desktop_mode_on_external_displays")
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    @Volatile private var process: Process? = null
-    @Volatile private var info: Info? = null
-    private var savedSettings: Map<String, String> = emptyMap()
-    @Volatile private var lastUse = 0L
-    private var idleJob: Job? = null
+    private val screens = ConcurrentHashMap<String, Entry>()
+    private val lock = Mutex()
+    /** Developer settings as they were before the first virtual screen; restored after the last one. */
+    private var savedSettings: Map<String, String>? = null
+    @Volatile private var watching = false
 
     /** Requirements, or null when it can be used. */
     fun unavailableReason(context: Context): String? = when {
@@ -45,121 +52,133 @@ object VirtualScreen {
         else -> null
     }
 
-    /**
-     * Whether [p] is still running. Shizuku's remote process does not implement isAlive (it calls exitValue, which
-     * throws while it runs), so ask exitValue directly: it throws exactly while the process is alive.
-     */
-    private fun alive(p: Process): Boolean = try {
-        p.exitValue()
-        false
-    } catch (_: IllegalThreadStateException) {
-        true
-    } catch (_: IllegalArgumentException) {
-        true
+    /** Whether [p] (the helper that keeps the display) is still running. */
+    private fun alive(p: Process): Boolean {
+        // Shizuku's remote process: its own alive() asks the server (isAlive/exitValue are not reliable on it).
+        if (p is rikka.shizuku.ShizukuRemoteProcess) return runCatching { p.alive() }.getOrDefault(false)
+        return try {
+            p.exitValue()
+            false
+        } catch (_: IllegalThreadStateException) {
+            true
+        }
     }
 
-    /** The current virtual screen, or null (also when its process died, e.g. Agentr or Shizuku restarted). */
-    fun current(): Info? {
-        val p = process
-        if (p != null && !alive(p)) cleanupAfterDeath()
-        return info
+    /** [conversationId]'s virtual screen, or null (also when its helper died, e.g. Agentr or Shizuku restarted). */
+    fun current(conversationId: String): Info? {
+        val e = screens[conversationId] ?: return null
+        if (!alive(e.process)) {
+            screens.remove(conversationId)
+            return null
+        }
+        return e.info
     }
 
     /** Like [current] but fails with an explanation for the model; marks the screen as used. */
-    fun require(): Info {
-        val i = current() ?: throw ToolException(
-            "There is no virtual screen (it was never created, it was removed, or it closed because Agentr or Shizuku restarted). " +
-                "Create it with create_virtual_screen, or use the main screen.",
+    fun require(conversationId: String): Info {
+        val i = current(conversationId) ?: throw ToolException(
+            "This conversation has no virtual screen (it was never created, it was removed, or it closed because Agentr or " +
+                "Shizuku restarted). Create it with create_virtual_screen, or use the main screen.",
         )
-        lastUse = System.currentTimeMillis()
+        screens[conversationId]?.lastUse = System.currentTimeMillis()
         return i
     }
 
-    suspend fun create(context: Context): Info = withContext(Dispatchers.IO) {
-        current()?.let { lastUse = System.currentTimeMillis(); return@withContext it }
-        unavailableReason(context)?.let { throw ToolException(it) }
-        val shell = PrivilegedShell.available(context)!!
-        // Same size and density as the phone, so a moved app looks the same.
-        val bounds = context.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
-        val w = bounds.width()
-        val h = bounds.height()
-        val dpi = context.resources.displayMetrics.densityDpi
+    suspend fun create(context: Context, conversationId: String): Info = withContext(Dispatchers.IO) {
+        lock.withLock {
+            current(conversationId)?.let { screens[conversationId]?.lastUse = System.currentTimeMillis(); return@withLock it }
+            unavailableReason(context)?.let { throw ToolException(it) }
+            val shell = PrivilegedShell.available(context)!!
+            // Same size and density as the phone, so a moved app looks the same.
+            val bounds = context.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
+            val w = bounds.width()
+            val h = bounds.height()
+            val dpi = context.resources.displayMetrics.densityDpi
 
-        val dex = File(context.cacheDir, "vdisp.dex")
-        context.assets.open("vdisp.dex").use { input -> dex.outputStream().use { input.copyTo(it) } }
-        // The shell user cannot read the app's cache: copy it somewhere it can.
-        val shellDex = "/data/local/tmp/agentr-vdisp.dex"
-        shell.execBytes("cat > $shellDex && chmod 644 $shellDex", 10_000, dex.readBytes())
+            val dex = File(context.cacheDir, "vdisp.dex")
+            context.assets.open("vdisp.dex").use { input -> dex.outputStream().use { input.copyTo(it) } }
+            // The shell user cannot read the app's cache: copy it somewhere it can.
+            val shellDex = "/data/local/tmp/agentr-vdisp.dex"
+            shell.execBytes("cat > $shellDex && chmod 644 $shellDex", 10_000, dex.readBytes())
 
-        savedSettings = SETTINGS.associateWith { key ->
-            shell.exec("settings get global $key", 5_000).stdout.trim().takeIf { it.isNotEmpty() && it != "null" } ?: "0"
-        }
-        SETTINGS.forEach { shell.exec("settings put global $it 1", 5_000) }
-
-        val p = shell.spawn("CLASSPATH=$shellDex exec app_process / VDisp $w $h $dpi")
-        val reader = p.inputStream.bufferedReader()
-        val id = withTimeoutOrNull(10_000) {
-            var found: Int? = null
-            while (found == null) {
-                val line = reader.readLine() ?: break
-                found = Regex("display=(\\d+)").find(line)?.groupValues?.get(1)?.toIntOrNull()
+            if (savedSettings == null) {
+                savedSettings = SETTINGS.associateWith { key ->
+                    shell.exec("settings get global $key", 5_000).stdout.trim().takeIf { it.isNotEmpty() && it != "null" } ?: "0"
+                }
             }
-            found
+            SETTINGS.forEach { shell.exec("settings put global $it 1", 5_000) }
+
+            // Each screen gets a unique name so its SurfaceFlinger id can be found.
+            val name = "agentr-vd-" + conversationId.take(8)
+            val p = shell.spawn("CLASSPATH=$shellDex exec app_process / VDisp $w $h $dpi $name")
+            val reader = p.inputStream.bufferedReader()
+            val id = withTimeoutOrNull(10_000) {
+                var found: Int? = null
+                while (found == null) {
+                    val line = reader.readLine() ?: break
+                    found = Regex("display=(\\d+)").find(line)?.groupValues?.get(1)?.toIntOrNull()
+                }
+                found
+            }
+            if (id == null) {
+                val err = runCatching { p.errorStream.bufferedReader().readText().take(400) }.getOrDefault("")
+                p.destroy()
+                if (screens.isEmpty()) restoreSettings(shell)
+                throw ToolException("Could not create the virtual screen. ${err.ifBlank { "The helper did not report a display." }}")
+            }
+            val info = Info(id, layerId(shell, name), w, h, dpi)
+            screens[conversationId] = Entry(p, info)
+            startIdleWatch(context)
+            info
         }
-        if (id == null) {
-            val err = runCatching { p.errorStream.bufferedReader().readText().take(400) }.getOrDefault("")
-            p.destroy()
-            restoreSettings(shell)
-            throw ToolException("Could not create the virtual screen. ${err.ifBlank { "The helper did not report a display." }}")
-        }
-        process = p
-        val layer = layerId(shell)
-        info = Info(id, layer, w, h, dpi)
-        lastUse = System.currentTimeMillis()
-        startIdleWatch(context)
-        info!!
     }
 
-    /** SurfaceFlinger's id of the virtual screen (screencap -d wants it, not the logical display id). */
-    private suspend fun layerId(shell: PrivilegedShell): String? {
+    /** SurfaceFlinger's id of the display named [name] (screencap -d wants it, not the logical display id). */
+    private suspend fun layerId(shell: PrivilegedShell, name: String): String? {
         repeat(10) {
             val out = shell.exec("dumpsys SurfaceFlinger --display-id", 5_000).stdout
-            Regex("Display (\\d+)[^\\n]*agentr-vd").find(out)?.groupValues?.get(1)?.let { return it }
+            Regex("Display (\\d+)[^\\n]*\"$name\"").find(out)?.groupValues?.get(1)?.let { return it }
+            Regex("Display (\\d+)[^\\n]*$name").find(out)?.groupValues?.get(1)?.let { return it }
             delay(200)
         }
         return null
     }
 
-    suspend fun remove(context: Context): Boolean = withContext(Dispatchers.IO) {
-        val p = process ?: return@withContext false
-        idleJob?.cancel()
-        runCatching { p.outputStream.apply { write("quit\n".toByteArray()); flush(); close() } }
-        withTimeoutOrNull(3_000) { while (alive(p)) delay(100) }
-        if (alive(p)) p.destroy()
-        process = null
-        info = null
-        PrivilegedShell.available(context)?.let { restoreSettings(it) }
-        true
+    /** Removes [conversationId]'s virtual screen; the settings are restored when no screen is left. */
+    suspend fun remove(context: Context, conversationId: String): Boolean = withContext(Dispatchers.IO) {
+        lock.withLock {
+            val e = screens.remove(conversationId) ?: return@withLock false
+            runCatching { e.process.outputStream.apply { write("quit\n".toByteArray()); flush(); close() } }
+            withTimeoutOrNull(3_000) { while (alive(e.process)) delay(100) }
+            if (alive(e.process)) e.process.destroy()
+            if (screens.isEmpty()) PrivilegedShell.available(context)?.let { restoreSettings(it) }
+            true
+        }
     }
 
     private suspend fun restoreSettings(shell: PrivilegedShell) {
-        savedSettings.forEach { (key, value) -> runCatching { shell.exec("settings put global $key $value", 5_000) } }
-        savedSettings = emptyMap()
+        savedSettings?.forEach { (key, value) -> runCatching { shell.exec("settings put global $key $value", 5_000) } }
+        savedSettings = null
     }
 
-    private fun cleanupAfterDeath() {
-        process = null
-        info = null
-        idleJob?.cancel()
-    }
-
+    /** One watcher for all screens: drops dead ones and removes idle ones. */
     private fun startIdleWatch(context: Context) {
-        idleJob?.cancel()
-        idleJob = scope.launch {
+        if (watching) return
+        watching = true
+        scope.launch {
             while (true) {
                 delay(30_000)
-                if (process?.let(::alive) != true) { cleanupAfterDeath(); return@launch }
-                if (System.currentTimeMillis() - lastUse > IDLE_MS) { remove(context); return@launch }
+                for ((id, e) in screens.entries.toList()) {
+                    when {
+                        !alive(e.process) -> screens.remove(id)
+                        System.currentTimeMillis() - e.lastUse > IDLE_MS -> remove(context, id)
+                    }
+                }
+                if (screens.isEmpty()) {
+                    lock.withLock { if (screens.isEmpty()) PrivilegedShell.available(context)?.let { restoreSettings(it) } }
+                    watching = false
+                    return@launch
+                }
             }
         }
     }

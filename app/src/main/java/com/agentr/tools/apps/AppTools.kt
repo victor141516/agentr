@@ -116,7 +116,7 @@ private val launchApp = tool(
         ?: pm.getLeanbackLaunchIntentForPackage(app.packageName)
         ?: fail("${app.label} (${app.packageName}) has no launchable activity.")
     if (com.agentr.tools.screen.isVirtual(args)) {
-        com.agentr.tools.screen.startOnVirtual(context, intent)
+        com.agentr.tools.screen.startOnVirtual(context, conversationId, intent)
         return@tool ok("Launched ${app.label} (${app.packageName}) on the virtual screen. Use the screen tools with screen='virtual'.")
     }
     context.launchActivity(intent)
@@ -141,7 +141,7 @@ private val openUrl = tool(
     val intent = Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
     if (com.agentr.tools.screen.isVirtual(args)) {
         pkg?.let(intent::setPackage)
-        com.agentr.tools.screen.startOnVirtual(context, intent)
+        com.agentr.tools.screen.startOnVirtual(context, conversationId, intent)
         return@tool ok("Opened $uri on the virtual screen${pkg?.let { " with $it" }.orEmpty()}. Use the screen tools with screen='virtual'.")
     }
     if (pkg == null) {
@@ -200,7 +200,7 @@ private val startIntent = tool(
         fail("Provide at least an action, data, package or component.")
     }
     if (com.agentr.tools.screen.isVirtual(args)) {
-        com.agentr.tools.screen.startOnVirtual(context, intent)
+        com.agentr.tools.screen.startOnVirtual(context, conversationId, intent)
         return@tool ok("Started on the virtual screen: ${intent.toUri(0)}")
     }
     context.launchActivity(intent)
