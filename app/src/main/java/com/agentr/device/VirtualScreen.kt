@@ -45,10 +45,23 @@ object VirtualScreen {
         else -> null
     }
 
+    /**
+     * Whether [p] is still running. Shizuku's remote process does not implement isAlive (it calls exitValue, which
+     * throws while it runs), so ask exitValue directly: it throws exactly while the process is alive.
+     */
+    private fun alive(p: Process): Boolean = try {
+        p.exitValue()
+        false
+    } catch (_: IllegalThreadStateException) {
+        true
+    } catch (_: IllegalArgumentException) {
+        true
+    }
+
     /** The current virtual screen, or null (also when its process died, e.g. Agentr or Shizuku restarted). */
     fun current(): Info? {
         val p = process
-        if (p != null && !p.isAlive) cleanupAfterDeath()
+        if (p != null && !alive(p)) cleanupAfterDeath()
         return info
     }
 
@@ -121,8 +134,8 @@ object VirtualScreen {
         val p = process ?: return@withContext false
         idleJob?.cancel()
         runCatching { p.outputStream.apply { write("quit\n".toByteArray()); flush(); close() } }
-        withTimeoutOrNull(3_000) { while (p.isAlive) delay(100) }
-        if (p.isAlive) p.destroy()
+        withTimeoutOrNull(3_000) { while (alive(p)) delay(100) }
+        if (alive(p)) p.destroy()
         process = null
         info = null
         PrivilegedShell.available(context)?.let { restoreSettings(it) }
@@ -145,7 +158,7 @@ object VirtualScreen {
         idleJob = scope.launch {
             while (true) {
                 delay(30_000)
-                if (process?.isAlive != true) { cleanupAfterDeath(); return@launch }
+                if (process?.let(::alive) != true) { cleanupAfterDeath(); return@launch }
                 if (System.currentTimeMillis() - lastUse > IDLE_MS) { remove(context); return@launch }
             }
         }
