@@ -145,7 +145,12 @@ fun Composer(
                         .padding(horizontal = 4.dp, vertical = 12.dp),
                 ) {
                     val phase = dictation?.phase?.collectAsStateWithLifecycle()?.value
-                    val listeningText = conversation?.takeIf { it.phase == ConversationMode.Phase.LISTENING }?.partial.orEmpty()
+                    // While listening: what the user says; while the agent works: what they say meanwhile (queued).
+                    val listeningText = when (conversation?.phase) {
+                        ConversationMode.Phase.LISTENING -> conversation.partial
+                        null -> ""
+                        else -> conversation.overheard
+                    }
                     val shown = if (conversation != null) TextFieldValue(listeningText, TextRange(listeningText.length)) else value
                     if (shown.text.isEmpty()) {
                         Text(

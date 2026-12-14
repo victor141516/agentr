@@ -46,6 +46,8 @@ object ConversationMode {
         val engine: String = "",
         /** Agent's reply of this turn as it arrives (streamed text, early sentences and the final answer). */
         val reply: String = "",
+        /** What the user is saying while the agent thinks or speaks (it will be queued or become the next turn). */
+        val overheard: String = "",
     )
 
     internal val _state = MutableStateFlow<State?>(null)
@@ -266,6 +268,10 @@ object ConversationMode {
         }
     }
 
+    private fun setOverheard(text: String) {
+        _state.value?.let { if (it.overheard != text) _state.value = it.copy(overheard = text) }
+    }
+
     /** Recording open while the agent thinks or works (see [listenWhileThinking]). */
     @Volatile private var thinkingCapture: BargeIn? = null
 
@@ -290,7 +296,7 @@ object ConversationMode {
                     delay(50)
                     val text = dictation.partial.value
                     val now = System.currentTimeMillis()
-                    if (text != lastText) { lastText = text; lastChange = now }
+                    if (text != lastText) { lastText = text; lastChange = now; setOverheard(text) }
                     // The agent started speaking before the user said anything: free the microphone for its barge-in.
                     if (text.isBlank() && ReadAloud.speaking.value != null) { dictation.stop(); break }
                     val ended = SENTENCE_END.containsMatchIn(text.trimEnd())
@@ -302,6 +308,7 @@ object ConversationMode {
                     }
                 }
                 val said = result.await().trim()
+                setOverheard("")
                 if (complete && said.isNotBlank() && _state.value?.conversationId == conversationId) {
                     VoiceTrace.mark("queued_voice", said)
                     // Several phrases while it works pile up into one queued message.
@@ -425,7 +432,12 @@ object ConversationMode {
 
     private fun set(id: String, phase: Phase, partial: String = "") {
         // A new listening clears the previous reply; thinking/speaking keep it on screen.
-        _state.value = _state.value?.copy(phase = phase, partial = partial, reply = if (phase == Phase.LISTENING) "" else _state.value?.reply.orEmpty())
+        _state.value = _state.value?.copy(
+            phase = phase,
+            partial = partial,
+            reply = if (phase == Phase.LISTENING) "" else _state.value?.reply.orEmpty(),
+            overheard = if (phase == Phase.LISTENING) "" else _state.value?.overheard.orEmpty(),
+        )
             ?: State(id, phase, partial)
     }
 

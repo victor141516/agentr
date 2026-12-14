@@ -138,6 +138,7 @@ fun AssistantOverlay(
                 )
             } else AnimatedContent(
                 targetState = when {
+                    !state?.overheard.isNullOrBlank() -> state!!.overheard
                     partial.isNotBlank() -> partial
                     phase == ConversationMode.Phase.THINKING -> "Pensando…"
                     phase == ConversationMode.Phase.SPEAKING -> "Respondiendo…"
