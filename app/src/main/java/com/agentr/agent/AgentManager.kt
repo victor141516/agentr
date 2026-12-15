@@ -95,6 +95,22 @@ class AgentManager(private val graph: AppGraph) {
 
     fun isRunning(conversationId: String) = jobs[conversationId]?.isActive == true
 
+    /** What the agent writes, as it is written: for consumers that need the raw stream (reading aloud). */
+    sealed interface ReplyEvent {
+        val conversationId: String
+        /** New text from the model, in order; never repeated. */
+        data class Text(override val conversationId: String, val text: String) : ReplyEvent
+        /** The model finished a response (its text is final; tools may run now). */
+        data class StepEnd(override val conversationId: String) : ReplyEvent
+        /** A queued user message entered the run: what follows answers it. */
+        data class UserMessage(override val conversationId: String) : ReplyEvent
+        /** The run is over (finished, failed or stopped). */
+        data class RunEnd(override val conversationId: String) : ReplyEvent
+    }
+
+    private val _replyEvents = kotlinx.coroutines.flow.MutableSharedFlow<ReplyEvent>(extraBufferCapacity = 4096)
+    val replyEvents: kotlinx.coroutines.flow.SharedFlow<ReplyEvent> = _replyEvents
+
     private val _queued = MutableStateFlow<Map<String, List<String>>>(emptyMap())
 
     /** Messages waiting for the current run of each conversation to finish. */
@@ -153,6 +169,7 @@ class AgentManager(private val graph: AppGraph) {
         } ?: return false
         val message = ChatMessage(UUID.randomUUID().toString(), Role.USER, listOf(Part.Text(text)), System.currentTimeMillis())
         graph.conversations.update(conversationId) { c -> c.copy(messages = c.messages + message) }
+        _replyEvents.tryEmit(ReplyEvent.UserMessage(conversationId))
         return true
     }
 
@@ -289,6 +306,7 @@ class AgentManager(private val graph: AppGraph) {
                     prepare()
                     if (loop) runLoop(conversationId)
                 } finally {
+                    _replyEvents.tryEmit(ReplyEvent.RunEnd(conversationId))
                     _runs.update { it - conversationId }
                     approvals.remove(conversationId)
                     questions.remove(conversationId)
@@ -365,6 +383,7 @@ class AgentManager(private val graph: AppGraph) {
                     callModel(id, activeMethod, request())
                 }
                 appendAssistant(id, completed.parts, model = model, usage = completed.usage)
+                _replyEvents.tryEmit(ReplyEvent.StepEnd(id))
                 updateRun(id) { it.copy(draftText = "", draftReasoning = "") }
 
                 val calls = completed.parts.filterIsInstance<Part.ToolCall>()
@@ -482,7 +501,7 @@ class AgentManager(private val graph: AppGraph) {
                 provider.stream(request).collect { ev ->
                     if (firstToken) { firstToken = false; com.agentr.voice.VoiceTrace.mark("llm_first_token") }
                     when (ev) {
-                        is LlmEvent.TextDelta -> { draft.append(ev.text); push() }
+                        is LlmEvent.TextDelta -> { draft.append(ev.text); _replyEvents.emit(ReplyEvent.Text(id, ev.text)); push() }
                         is LlmEvent.ReasoningDelta -> { reasoning.append(ev.text); push() }
                         is LlmEvent.Completed -> result = ev
                     }

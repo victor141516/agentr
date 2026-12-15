@@ -120,20 +120,14 @@ object ReadAloud {
 
     // ---- Streaming: read a reply while it is still being written --------------------------------------------
 
-    /** The open streamed reading: what of the text was already queued, and how many utterances so far. */
+    /** The open streamed reading and how many pieces it queued so far. */
     private class Stream(val key: String) {
-        var consumed = 0
-        /** The text already queued: a new version that does not start with it is not the same reply growing. */
-        var queuedText = ""
         var utterances = 0
-        var finished = false
-        /** Sentences already queued (without whitespace): the same reply is never read twice. */
-        val seen = HashSet<String>()
     }
 
     @Volatile private var stream: Stream? = null
 
-    /** Starts reading [key] in pieces: feed it with [feedStream] as the text grows and close it with [endStream]. */
+    /** Starts reading [key] in pieces: queue each with [say] as it is written and close it with [endStream]. */
     suspend fun beginStream(context: Context, key: String, voiceName: String, ratePercent: Int): Boolean {
         val engine = engine(context) ?: return false
         engine.stop()
@@ -148,47 +142,24 @@ object ReadAloud {
         return true
     }
 
-    /**
-     * The whole text written so far ([markdown]); the sentences completed since the last call are queued after
-     * what is being read. An unfinished sentence waits for the next call (or [endStream]). The first [settled]
-     * characters are final (e.g. messages already saved, like the sentence before tool calls) and are read whole.
-     */
-    fun feedStream(key: String, markdown: String, settled: Int = 0) {
+    /** Queues [markdown] (cleaned for speech) after whatever [key] is already reading. */
+    fun say(key: String, markdown: String) {
         val s = stream?.takeIf { it.key == key } ?: return
-        if (markdown.length < s.consumed || !markdown.startsWith(s.queuedText)) return
-        val ready = maxOf(SpeechText.completedPrefix(markdown, s.consumed), settled.coerceAtMost(markdown.length))
-        if (ready > s.consumed) {
-            queue(s, markdown.substring(s.consumed, ready))
-            s.consumed = ready
-            s.queuedText = markdown.substring(0, ready)
-        }
-    }
-
-    /** No more text for [key]: reads what is left and marks the end, so [speaking] clears when the voice finishes. */
-    fun endStream(key: String, markdown: String) {
-        val s = stream?.takeIf { it.key == key } ?: return
-        if (markdown.length > s.consumed && markdown.startsWith(s.queuedText)) queue(s, markdown.substring(s.consumed))
-        s.consumed = markdown.length
-        s.finished = true
-        stream = null
-        // Nothing was ever queued (empty reply), or the voice already went through every piece.
-        if (s.utterances == 0 || lastUtterance == null || lastDone == lastUtterance) _speaking.value = null
-    }
-
-    private fun queue(s: Stream, markdown: String) {
         val engine = tts ?: return
-        val sentences = SpeechText.chunks(SpeechText.clean(markdown))
-            .flatMap { it.split(Regex("(?<=[.!?…])\\s+")) }
-            .filter { it.isNotBlank() }
-        val fresh = sentences.filter { s.seen.add(it.filterNot(Char::isWhitespace)) }
-        if (fresh.size < sentences.size) VoiceTrace.mark("tts_skip", "${sentences.size - fresh.size} frases ya leídas")
-        if (fresh.isEmpty()) return
-        for (chunk in SpeechText.chunks(fresh.joinToString(" "))) {
+        for (chunk in SpeechText.chunks(SpeechText.clean(markdown))) {
             val id = "${s.key}#${s.utterances++}"
             lastUtterance = id
             VoiceTrace.mark("tts_queue", "$id: ${chunk.take(60)}")
             engine.speak(chunk, TextToSpeech.QUEUE_ADD, Bundle(), id)
         }
+    }
+
+    /** Nothing more for [key]: [speaking] clears when the voice finishes what is queued. */
+    fun endStream(key: String) {
+        val s = stream?.takeIf { it.key == key } ?: return
+        stream = null
+        // Nothing was ever queued, or the voice already went through every piece.
+        if (s.utterances == 0 || lastUtterance == null || lastDone == lastUtterance) _speaking.value = null
     }
 }
 
