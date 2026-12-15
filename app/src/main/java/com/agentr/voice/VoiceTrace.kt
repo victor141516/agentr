@@ -32,13 +32,22 @@ object VoiceTrace {
 
     /** Records [event]; the first time of each event name is kept for the summary. */
     @Synchronized fun mark(event: String, detail: String = "") {
-        if (turnStart == 0L) return
         val now = System.currentTimeMillis()
+        // Outside a turn (e.g. phrases heard while the agent works): logged anyway, with no offset.
+        if (turnStart == 0L) {
+            lines.append(clock.format(Date(now))).append("  (fuera de turno)  ").append(event)
+            if (detail.isNotEmpty()) lines.append("  ").append(detail.replace('\n', ' ').take(120))
+            lines.append('\n')
+            flush()
+            return
+        }
         marks.putIfAbsent(event, now)
         marks["last:$event"] = now
         lines.append(clock.format(Date(now))).append("  +").append(now - turnStart).append(" ms  ").append(event)
         if (detail.isNotEmpty()) lines.append("  ").append(detail.replace('\n', ' ').take(120))
         lines.append('\n')
+        // Written at once (not at the end of the turn), so a turn that hangs can still be read.
+        flush()
     }
 
     private val rawFile get() = File(Environment.getExternalStorageDirectory(), "Download/agentr-claude-ws.log")

@@ -164,7 +164,9 @@ object ConversationMode {
                 for (phrase in session.phrases) {
                     VoiceTrace.mark("heard", phrase)
                     val external = AudioRoute.external(context)
-                    val clean = if (external) EchoFilter.stripEcho(phrase, ReadAloud.spokenText) else phrase
+                    val spokenNow = ReadAloud.spokenText
+                    VoiceTrace.mark("echo_check", "externo=$external fase=${_state.value?.phase} recordado=${EchoFilter.words(spokenNow).size} palabras")
+                    val clean = if (external) EchoFilter.stripEcho(phrase, spokenNow) else phrase
                     if (clean != phrase) VoiceTrace.mark("echo_filtered", if (clean.isBlank()) "todo era eco" else "queda: $clean")
                     else if (!external) VoiceTrace.mark("echo_off", "salida no externa: sin filtro")
                     if (clean.isBlank()) continue
