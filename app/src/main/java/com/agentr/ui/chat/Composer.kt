@@ -211,8 +211,9 @@ fun Composer(
                         )
                     }
                 }
-                // The mic stays available while the agent works, to dictate the next message ahead of time.
-                AnimatedVisibility(conversation != null || dictation != null || value.text.isEmpty()) {
+                // The mic is always available: with text in the field, a new dictation is appended after it (also while
+                // the agent works, to dictate the next message ahead of time).
+                AnimatedVisibility(true) {
                     if (conversation != null) {
                         ConversationButton(conversation, onEndConversation)
                     } else if (dictation != null) {
