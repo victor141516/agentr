@@ -24,9 +24,23 @@ object ReadAloud {
     private var ready: CompletableDeferred<Boolean>? = null
     private val _speaking = MutableStateFlow<String?>(null)
     val speaking: StateFlow<String?> = _speaking.asStateFlow()
-    /** Text of the last thing read aloud (as spoken), used to recognise its echo in the microphone. */
-    @Volatile var spokenText: String = ""
-        private set
+    /** Pieces read aloud recently (time, text): their echo can reach the microphone well after a new reading starts. */
+    private val recent = java.util.concurrent.ConcurrentLinkedDeque<Pair<Long, String>>()
+
+    /** Everything read aloud in the last [ECHO_WINDOW_MS] (as spoken), used to recognise its echo in the microphone. */
+    val spokenText: String
+        get() {
+            val since = System.currentTimeMillis() - ECHO_WINDOW_MS
+            while (recent.peekFirst()?.let { it.first < since && recent.size > 1 } == true) recent.pollFirst()
+            return recent.filter { it.first >= since }.joinToString(" ") { it.second }
+        }
+
+    private fun remember(text: String) {
+        recent.addLast(System.currentTimeMillis() to text)
+        while (recent.size > 200) recent.pollFirst()
+    }
+
+    private const val ECHO_WINDOW_MS = 90_000L
     @Volatile private var lastUtterance: String? = null
     @Volatile private var lastDone: String? = null
     private val _voiceBusy = MutableStateFlow(false)
@@ -76,7 +90,7 @@ object ReadAloud {
         val engine = engine(context) ?: return false
         val chunks = SpeechText.chunks(if (preview) markdown else SpeechText.clean(markdown))
         if (chunks.isEmpty()) return true
-        spokenText = chunks.joinToString(" ")
+        remember(chunks.joinToString(" "))
         engine.stop()
         val voice = runCatching { engine.voices.orEmpty() }.getOrDefault(emptySet())
             .firstOrNull { it.name == voiceName && "notInstalled" !in it.features.orEmpty() }
@@ -131,7 +145,6 @@ object ReadAloud {
         if (voice != null) engine.voice = voice else engine.language = Locale("es", "ES")
         engine.setSpeechRate(ratePercent.coerceIn(50, 250) / 100f)
         stream = Stream(key)
-        spokenText = ""
         lastUtterance = null
         _speaking.value = key
         return true
@@ -169,7 +182,7 @@ object ReadAloud {
             val id = "${s.key}#${s.utterances++}"
             lastUtterance = id
             s.spoken.append(chunk).append(' ')
-            spokenText = s.spoken.toString()
+            remember(chunk)
             engine.speak(chunk, TextToSpeech.QUEUE_ADD, Bundle(), id)
         }
     }

@@ -163,7 +163,10 @@ object ConversationMode {
             launch {
                 for (phrase in session.phrases) {
                     VoiceTrace.mark("heard", phrase)
-                    val clean = if (AudioRoute.external(context)) EchoFilter.stripEcho(phrase, ReadAloud.spokenText) else phrase
+                    val external = AudioRoute.external(context)
+                    val clean = if (external) EchoFilter.stripEcho(phrase, ReadAloud.spokenText) else phrase
+                    if (clean != phrase) VoiceTrace.mark("echo_filtered", if (clean.isBlank()) "todo era eco" else "queda: $clean")
+                    else if (!external) VoiceTrace.mark("echo_off", "salida no externa: sin filtro")
                     if (clean.isBlank()) continue
                     if (normalizeName(clean).trim(' ', '.', '!', '¡') in STOP_WORDS) {
                         finish("Modo conversación terminado")
@@ -192,7 +195,8 @@ object ConversationMode {
                     .collect { talkingOver ->
                         if (talkingOver && _state.value?.phase == Phase.SPEAKING) {
                             val text = session.text.value
-                            if (!AudioRoute.external(context) || EchoFilter.isUserSpeech(text, ReadAloud.spokenText)) {
+                            // External speakers: only words the agent is not saying count (the voice may be just starting).
+                            if (!AudioRoute.external(context) || (ReadAloud.spokenText.isNotBlank() && EchoFilter.isUserSpeech(text, ReadAloud.spokenText))) {
                                 VoiceTrace.mark("barge_in", text)
                                 ReadAloud.stop()
                             }
