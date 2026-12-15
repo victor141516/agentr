@@ -13,6 +13,7 @@ import com.agentr.tools.ellipsize
 import com.agentr.tools.fail
 import com.agentr.tools.formatTime
 import com.agentr.tools.int
+import com.agentr.tools.bool
 import com.agentr.tools.io
 import com.agentr.tools.ok
 import com.agentr.tools.reqStr
@@ -23,8 +24,32 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 
 fun notificationTools(): List<AgentTool> = listOf(
-    readNotifications, dismissNotification, replyToNotification, notificationAction, openNotification,
+    notify, readNotifications, dismissNotification, replyToNotification, notificationAction, openNotification,
 )
+
+private val notify = tool(
+    name = "notify",
+    title = "Mostrar notificación",
+    category = ToolCategory.NOTIFICATIONS,
+    description = "Show a notification to the user from Agentr (title + text); tapping it opens this conversation. Use it when " +
+        "the user asks to be notified, or in routines and long tasks to alert them of something worth their attention (not " +
+        "for the final answer of a routine: that is notified automatically). Reusing 'tag' replaces the earlier notification " +
+        "with that tag instead of adding another; 'important' makes it pop up with sound.",
+    parameters = schema {
+        string("title", "Short title", required = true)
+        string("text", "Body text (plain text or light Markdown)")
+        string("tag", "Optional id: a later notify with the same tag replaces this one")
+        boolean("important", "Pop up with sound (default false: a normal notification)")
+    },
+    summary = { a -> "Notificar: ${a.str("title").orEmpty().ellipsize(60)}" },
+) { args ->
+    val title = args.reqStr("title")
+    val shown = com.agentr.agent.Notifications.agentNotice(
+        context, conversationId, title, args.str("text").orEmpty(), args.str("tag")?.takeIf { it.isNotBlank() }, args.bool("important") == true,
+    )
+    if (!shown) fail("Agentr is not allowed to post notifications. Ask the user to allow them in Android Settings › Apps › Agentr › Notifications.")
+    ok("Notification shown: $title")
+}
 
 private val NOTIFICATIONS = ToolCategory.NOTIFICATIONS
 

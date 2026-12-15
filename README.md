@@ -5,14 +5,14 @@ AI agent for Android (OpenClaw style) that chats with you and operates the phone
 ## What it does
 
 - **Multiple conversations** in parallel: each one can answer with text and take actions; the agent keeps working in the background (foreground service) while it operates other apps.
-- **81 tools** grouped by category (turned on/off in Settings › Tools):
+- **82 tools** grouped by category (turned on/off in Settings › Tools):
   - **Screen control**: `read_screen` (accessibility tree with ids), `take_screenshot` (with numbered *set-of-marks* boxes), `ocr_screen` (ML Kit), `tap`/`long_press`/`double_tap`, `type_text`, `swipe`, `scroll`, `press_key`, `wait`, `find_elements`. Works with the accessibility service or with Shizuku/root (`uiautomator`, `input`, `screencap`).
   - **Apps and intents**: list/open apps, `start_intent`, `open_url`, settings pages, share, uninstall.
   - **Communication**: calls, SMS (send/read), contacts, call log, email, WhatsApp.
   - **Files**: list, read (images too), write, move, copy, delete, search.
   - **System**: device info, volume, ringer mode, Do Not Disturb, flashlight, brightness, clipboard, location, vibration.
   - **Productivity**: alarms, timers, calendar, **scheduled routines** (the agent can create them).
-  - **Notifications**: read, dismiss, open, **reply** (RemoteInput) and press actions.
+  - **Notifications**: show its own (`notify`), read, dismiss, open, **reply** (RemoteInput) and press actions.
   - **Media**: playback control, now playing, text to speech, recent photos, view images.
   - **Web**: `fetch_url`, `web_search`, `download_file`. **Shell** (Shizuku/root). Persistent **memory**.
   - **Interaction**: `ask_user` asks a question with 2–8 options shown as buttons in the chat, in the floating bubble and (up to 3) in the notification; optionally it accepts another typed or dictated answer. The agent waits with no time limit until you answer.

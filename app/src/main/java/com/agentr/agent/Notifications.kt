@@ -97,6 +97,25 @@ object Notifications {
 
     fun cancelPrompt(context: Context, conversationId: String) = nm(context).cancel(promptId(conversationId))
 
+    /**
+     * A notification the agent posts on purpose (notify tool); tapping it opens [conversationId]. Each call is a new
+     * notification unless it reuses [tag]. Returns false when notifications are not allowed.
+     */
+    fun agentNotice(context: Context, conversationId: String, title: String, text: String, tag: String?, important: Boolean): Boolean {
+        if (!canPost(context)) return false
+        val n = Notification.Builder(context, if (important) AgentrApp.CHANNEL_APPROVALS else AgentrApp.CHANNEL_RESULTS)
+            .setSmallIcon(R.drawable.ic_tile)
+            .setContentTitle(title)
+            .setContentText(text.stripMarkdown().take(200))
+            .setStyle(Notification.BigTextStyle().bigText(text.stripMarkdown().take(2000)))
+            .setContentIntent(conversationIntent(context, conversationId))
+            .setAutoCancel(true)
+            .build()
+        val id = if (tag != null) 200_000 + ((conversationId + tag).hashCode() and 0xffff) else (System.currentTimeMillis() % 1_000_000).toInt() + 300_000
+        nm(context).notify(id, n)
+        return true
+    }
+
     private const val ID_UNLOCK = 2
 
     /** The agent needs the screen and the phone is locked: ask the user to unlock it (the agent waits meanwhile). */
