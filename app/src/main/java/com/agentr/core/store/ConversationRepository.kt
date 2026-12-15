@@ -71,6 +71,12 @@ class ConversationRepository(context: Context, private val scope: CoroutineScope
 
     fun rename(id: String, title: String) = update(id, touch = false) { it.copy(title = title) }
 
+    /** Saves the unsent text of the chat's message box (does not move the conversation in the list). */
+    fun setInputDraft(id: String, text: String) {
+        if (get(id)?.inputDraft == text) return
+        update(id, touch = false) { it.copy(inputDraft = text) }
+    }
+
     /**
      * New conversation with the messages of [id] up to and including [upToMessageId]. Images and delivered
      * files are copied, so deleting either conversation never breaks the other. Returns null if not found.

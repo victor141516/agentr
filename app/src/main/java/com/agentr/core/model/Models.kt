@@ -24,6 +24,8 @@ data class Conversation(
     val trimBeforeId: String? = null,
     /** Project folder the user approved for this conversation: its AGENTS.md and skills are part of the context. */
     val workingDirectory: String? = null,
+    /** Unsent text in the chat's message box, kept across leaving the chat and restarting the app. */
+    val inputDraft: String = "",
 )
 
 /** SUMMARY messages mark a compaction point: requests replace everything before them with the summary. */

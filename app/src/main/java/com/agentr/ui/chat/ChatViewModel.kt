@@ -28,6 +28,7 @@ import com.agentr.core.settings.VoiceEngine
 import com.agentr.voice.VoiceInput
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.collectLatest
 
 /** Text and images to prefill in a chat's composer (share intents, example prompts). */
 data class ChatDraft(val text: String, val images: List<Uri> = emptyList())
@@ -64,11 +65,26 @@ class ChatViewModel(private val graph: AppGraph, val conversationId: String) : V
     val attachments = mutableStateListOf<Uri>()
 
     init {
-        ChatDrafts.take(conversationId)?.let { draft ->
-            input = TextFieldValue(draft.text, TextRange(draft.text.length))
-            attachments += draft.images
+        val shared = ChatDrafts.take(conversationId)
+        if (shared != null) {
+            input = TextFieldValue(shared.text, TextRange(shared.text.length))
+            attachments += shared.images
+        } else {
+            // What was left written in this chat's box (also after the app was closed).
+            val saved = conversation.value?.inputDraft.orEmpty()
+            if (saved.isNotEmpty()) input = TextFieldValue(saved, TextRange(saved.length))
+        }
+        // Keep the box's text saved with the conversation, a moment after typing stops.
+        viewModelScope.launch {
+            androidx.compose.runtime.snapshotFlow { input.text }
+                .distinctUntilChanged()
+                .collectLatest { text ->
+                    kotlinx.coroutines.delay(400)
+                    graph.conversations.setInputDraft(conversationId, text)
+                }
         }
     }
+
 
     val canSend: Boolean
         get() = if (dictation != null) !sendAfterDictation else input.text.isNotBlank() || attachments.isNotEmpty()
@@ -274,10 +290,12 @@ class ChatViewModel(private val graph: AppGraph, val conversationId: String) : V
 
     suspend fun refreshModels(method: AuthMethod): Result<List<ModelInfo>> = graph.models.refresh(method)
 
-    /** Conversations opened and left without a single message are discarded. */
+    /** Conversations opened and left without a single message (nor anything written in the box) are discarded. */
     override fun onCleared() {
+        // Leaving the chat right after typing: save without waiting for the delay.
+        graph.conversations.setInputDraft(conversationId, input.text)
         val c = graph.conversations.get(conversationId)
-        if (c != null && c.messages.isEmpty() && graph.agent.runs.value[conversationId] == null) {
+        if (c != null && c.messages.isEmpty() && input.text.isBlank() && graph.agent.runs.value[conversationId] == null) {
             graph.conversations.delete(conversationId)
         }
     }
