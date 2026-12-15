@@ -166,23 +166,29 @@ function sayQueued(text) {
   if (!text.trim()) return;
   // Fetch the audio right away so the next sentence is ready when the current one ends.
   voice.queue.push(speakText(text).catch(() => null));
-  if (!voice.speaking) playNext();
+  // One player at a time: `playing` is set before waiting for the audio, so a sentence arriving meanwhile only queues.
+  if (!voice.playing) playNext();
 }
 
 async function playNext() {
+  const gen = voice.gen;
   const next = voice.queue.shift();
-  if (!next) { voice.speaking = null; renderVoice(); return; }
+  if (!next) { voice.playing = false; voice.speaking = null; renderVoice(); return; }
+  voice.playing = true;
   const url = await next;
+  if (gen !== voice.gen) { if (url) URL.revokeObjectURL(url); return; } // stopped meanwhile
   if (!url) { playNext(); return; }
   const audio = new Audio(url);
   voice.speaking = audio;
   renderVoice();
   audio.onended = audio.onerror = () => { URL.revokeObjectURL(url); if (voice.speaking === audio) playNext(); };
-  audio.play().catch(() => { voice.speaking = null; renderVoice(); });
+  audio.play().catch(() => { if (voice.speaking === audio) playNext(); });
 }
 
 function stopSpeaking() {
+  voice.gen = (voice.gen || 0) + 1;
   voice.queue = [];
+  voice.playing = false;
   if (voice.speaking) { voice.speaking.pause(); voice.speaking = null; }
   renderVoice();
 }

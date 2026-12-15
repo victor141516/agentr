@@ -483,6 +483,25 @@ def test_read_aloud_button(b):
     assert spoken and "Resumen" in spoken[0], spoken
 
 
+def test_speech_never_overlaps(b):
+    open_app(b)
+    open_conv(b, "Markdown variado")
+    # Count audios playing at the same time while several sentences arrive back to back.
+    b.js("""(() => { window.__now = 0; window.__max = 0; window.__played = 0;
+        const play = HTMLMediaElement.prototype.play;
+        HTMLMediaElement.prototype.play = function () {
+            window.__now++; window.__played++; window.__max = Math.max(window.__max, window.__now);
+            const done = () => { window.__now--; this.removeEventListener('ended', done); this.removeEventListener('pause', done); };
+            this.addEventListener('ended', done); this.addEventListener('pause', done);
+            return play.call(this);
+        }; })()""")
+    b.js("sayQueued('Primera frase.'); sayQueued('Segunda frase.'); setTimeout(() => sayQueued('Tercera frase.'), 30)")
+    b.wait("window.__played === 3 && !voice.playing", 10, "three sentences played")
+    assert b.js("window.__max") == 1, f"{b.js('window.__max')} audios at once"
+    spoken = mock("/mock/state")["tts"]
+    assert spoken == ["Primera frase.", "Segunda frase.", "Tercera frase."], spoken
+
+
 def test_settings_general(b):
     open_app(b)
     b.click("#open-settings")
