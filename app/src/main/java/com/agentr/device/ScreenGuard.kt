@@ -3,12 +3,16 @@ package com.agentr.device
 import android.app.KeyguardManager
 import android.content.Context
 import android.os.PowerManager
+import com.agentr.agent.Notifications
+import com.agentr.graph
 import kotlinx.coroutines.delay
 
 /**
- * Before a tool that reads or acts on the screen: wakes the phone if the screen is off and dismisses the lock
- * screen when it is not secure (swipe, or a trusted device such as the car's Bluetooth via Smart Lock). A
- * PIN/pattern lock cannot be bypassed: then the tool is not run and the model gets an explanation instead.
+ * Before a tool that reads or acts on the screen: wakes the phone if the screen is off and gets past the lock screen.
+ * In order: dismiss it when it is not secure (swipe, or a trusted device such as the car's Bluetooth via Smart Lock);
+ * type the PIN/password the user saved in Agentr (opt-in, Ajustes › Control del teléfono); otherwise notify the user
+ * and wait a while for them to unlock. If it stays locked, the tool is not run and the model gets an explanation.
+ * A screen unlocked with the saved PIN is locked again when the agent's run ends ([afterRun]).
  */
 object ScreenGuard {
     private val SCREEN_TOOLS = setOf(
@@ -17,24 +21,45 @@ object ScreenGuard {
         "compose_email", "whatsapp_message", "show_alarms", "uninstall_app",
     )
 
+    /** How long to wait for the user to unlock after the notification. */
+    private const val USER_UNLOCK_WAIT_MS = 120_000L
+
+    /** The agent unlocked the phone with the saved PIN: lock it again when the run ends. */
+    @Volatile private var unlockedWithPin = false
+
     private fun awake(context: Context) = context.getSystemService(PowerManager::class.java).isInteractive
     private fun locked(context: Context) = context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
+    private fun secure(context: Context) = context.getSystemService(KeyguardManager::class.java).isDeviceSecure
+
+    private suspend fun waitUntil(timeoutMs: Long, condition: () -> Boolean): Boolean {
+        val end = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < end) {
+            if (condition()) return true
+            delay(100)
+        }
+        return condition()
+    }
 
     /** Null when the screen is usable (possibly after waking/unlocking it); otherwise a message for the model. */
     suspend fun prepare(context: Context, toolName: String): String? {
         if (toolName !in SCREEN_TOOLS) return null
         if (awake(context) && !locked(context)) return null
         val shell = PrivilegedShell.available(context)
-            ?: return if (!awake(context)) OFF_NO_SHELL else LOCKED
-        if (!awake(context)) {
-            shell.exec("input keyevent KEYCODE_WAKEUP", 5_000)
-            repeat(10) { if (awake(context)) return@repeat; delay(100) }
+        if (shell != null) {
+            if (!awake(context)) {
+                shell.exec("input keyevent KEYCODE_WAKEUP", 5_000)
+                waitUntil(1_000) { awake(context) }
+            }
+            if (locked(context)) {
+                // Works when the keyguard is not secure or a trust agent (Smart Lock) keeps the phone unlocked;
+                // on a secure keyguard it brings up the PIN pad.
+                shell.exec("wm dismiss-keyguard", 5_000)
+                waitUntil(1_500) { !locked(context) }
+            }
+            val pin = context.graph.credentials.current.screenPin
+            if (locked(context) && secure(context) && !pin.isNullOrEmpty()) unlockWithPin(context, shell, pin)
         }
-        if (locked(context)) {
-            // Works when the keyguard is not secure or a trust agent (Smart Lock) keeps the phone unlocked.
-            shell.exec("wm dismiss-keyguard", 5_000)
-            repeat(15) { if (!locked(context)) return@repeat; delay(100) }
-        }
+        if (awake(context) && locked(context)) askUser(context)
         return when {
             !awake(context) -> OFF_NO_SHELL
             locked(context) -> LOCKED
@@ -42,11 +67,57 @@ object ScreenGuard {
         }
     }
 
+    /** Types the saved PIN on the lock screen's PIN pad, the way the user would. */
+    private suspend fun unlockWithPin(context: Context, shell: PrivilegedShell, pin: String) {
+        repeat(2) { attempt ->
+            if (attempt > 0) {
+                // The PIN pad may not have been up: swipe up from the bottom to show it.
+                val m = context.resources.displayMetrics
+                val x = m.widthPixels / 2
+                shell.exec("input swipe $x ${m.heightPixels * 85 / 100} $x ${m.heightPixels * 30 / 100} 200", 5_000)
+                delay(500)
+            } else delay(400)
+            shell.exec("input text '${pin.replace("'", "'\\''")}' && input keyevent KEYCODE_ENTER", 5_000)
+            if (waitUntil(2_500) { !locked(context) }) {
+                unlockedWithPin = true
+                return
+            }
+        }
+    }
+
+    /** Notifies the user and waits a while for them to unlock the phone themselves. */
+    private suspend fun askUser(context: Context) {
+        Notifications.unlockNeeded(context)
+        try {
+            waitUntil(USER_UNLOCK_WAIT_MS) { !locked(context) }
+        } finally {
+            Notifications.cancelUnlockNeeded(context)
+        }
+    }
+
+    /** The agent's run ended: if it unlocked the phone with the saved PIN, lock it again. */
+    suspend fun afterRun(context: Context) {
+        if (!unlockedWithPin) return
+        unlockedWithPin = false
+        if (locked(context) || !awake(context)) return
+        PrivilegedShell.available(context)?.exec("input keyevent KEYCODE_SLEEP", 5_000)
+    }
+
+    /** Checks [pin] against the phone's lock credential (without unlocking anything). */
+    suspend fun verifyPin(context: Context, pin: String): Result<Unit> {
+        val shell = PrivilegedShell.available(context) ?: return Result.failure(IllegalStateException("Shizuku no está disponible."))
+        if (!secure(context)) return Result.failure(IllegalStateException("El móvil no tiene PIN ni contraseña de bloqueo."))
+        val r = shell.exec("cmd lock_settings verify --old '${pin.replace("'", "'\\''")}'", 10_000)
+        val out = r.stdout + r.stderr
+        return if (out.contains("verified", ignoreCase = true)) Result.success(Unit)
+        else Result.failure(IllegalArgumentException("El PIN no es correcto."))
+    }
+
     private const val LOCKED =
-        "The phone's screen is locked with a PIN, pattern or fingerprint, so this screen tool was NOT run. Do not retry " +
-            "screen tools now: tell the user briefly (by voice in conversation mode) that they need to unlock the phone, or " +
-            "carry on with tools that do not need the screen. Tip for the user: adding the car's Bluetooth as a trusted " +
-            "device in Smart Lock keeps the phone unlocked while driving."
+        "The phone's screen is locked with a PIN, pattern or fingerprint and the user did not unlock it, so this screen " +
+            "tool was NOT run. Do not retry screen tools now: tell the user briefly (by voice in conversation mode) that they " +
+            "need to unlock the phone, or carry on with tools that do not need the screen. Tip for the user: saving the " +
+            "phone's PIN in Agentr › Ajustes › Control del teléfono lets the agent unlock it by itself."
     private const val OFF_NO_SHELL =
         "The phone's screen is off and could not be turned on (Shizuku is not available), so this screen tool was NOT run."
 }

@@ -97,6 +97,24 @@ object Notifications {
 
     fun cancelPrompt(context: Context, conversationId: String) = nm(context).cancel(promptId(conversationId))
 
+    private const val ID_UNLOCK = 2
+
+    /** The agent needs the screen and the phone is locked: ask the user to unlock it (the agent waits meanwhile). */
+    fun unlockNeeded(context: Context) {
+        if (!canPost(context)) return
+        val n = Notification.Builder(context, AgentrApp.CHANNEL_APPROVALS)
+            .setSmallIcon(R.drawable.ic_tile)
+            .setContentTitle("Desbloquea el móvil")
+            .setContentText("Agentr necesita la pantalla para seguir con la tarea. Esperará unos minutos.")
+            .setCategory(Notification.CATEGORY_REMINDER)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setAutoCancel(true)
+            .build()
+        nm(context).notify(ID_UNLOCK, n)
+    }
+
+    fun cancelUnlockNeeded(context: Context) = nm(context).cancel(ID_UNLOCK)
+
     /** Posts the final answer when the user is elsewhere (routines post their own). */
     fun finished(graph: AppGraph, conversationId: String, failed: Boolean = false) {
         val ctx = graph.app

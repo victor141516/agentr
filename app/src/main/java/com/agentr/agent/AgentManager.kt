@@ -307,6 +307,10 @@ class AgentManager(private val graph: AppGraph) {
                     if (loop) runLoop(conversationId)
                 } finally {
                     _replyEvents.tryEmit(ReplyEvent.RunEnd(conversationId))
+                    // A screen the agent unlocked with the saved PIN is locked again (unless another run still works).
+                    if (jobs.keys.none { it != conversationId && isRunning(it) }) {
+                        graph.scope.launch { com.agentr.device.ScreenGuard.afterRun(graph.app) }
+                    }
                     _runs.update { it - conversationId }
                     approvals.remove(conversationId)
                     questions.remove(conversationId)

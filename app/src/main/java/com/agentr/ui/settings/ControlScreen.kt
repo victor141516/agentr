@@ -6,6 +6,17 @@ import android.content.Intent
 import android.provider.Settings
 import androidx.compose.material.icons.outlined.Assistant
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
+import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -35,6 +46,55 @@ private fun isDefaultAssistant(context: Context): Boolean {
     return roles.isRoleAvailable(RoleManager.ROLE_ASSISTANT) && roles.isRoleHeld(RoleManager.ROLE_ASSISTANT)
 }
 
+/** Asks for the phone's PIN, checks it with the system and saves it encrypted (or removes it). */
+@Composable
+private fun PinDialog(saved: Boolean, onDone: () -> Unit) {
+    val graph = rememberGraph()
+    val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var pin by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    com.agentr.ui.glass.AppAlertDialog(
+        onDismissRequest = onDone,
+        title = { Text("PIN de desbloqueo") },
+        text = {
+            androidx.compose.foundation.layout.Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
+                Text(
+                    "Se guarda cifrado en el móvil y solo se usa para desbloquear la pantalla cuando una tarea la necesita. " +
+                        "Se teclea a través de Shizuku, así que quien tenga acceso a Shizuku o ADB podría verlo. Si cambias el PIN, actualízalo aquí.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                OutlinedTextField(
+                    value = pin,
+                    onValueChange = { pin = it; error = null },
+                    label = { Text("PIN o contraseña del móvil") },
+                    singleLine = true,
+                    isError = error != null,
+                    supportingText = error?.let { { Text(it) } },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = pin.isNotEmpty() && !busy, onClick = {
+                busy = true
+                scope.launch {
+                    com.agentr.device.ScreenGuard.verifyPin(context, pin)
+                        .onSuccess { graph.credentials.update { it.copy(screenPin = pin) }; onDone() }
+                        .onFailure { error = it.message }
+                    busy = false
+                }
+            }) { Text("Guardar") }
+        },
+        dismissButton = {
+            if (saved) TextButton(onClick = { graph.credentials.update { it.copy(screenPin = null) }; onDone() }) { Text("Quitar") }
+            else TextButton(onClick = onDone) { Text("Cancelar") }
+        },
+    )
+}
+
 @Composable
 internal fun ControlScreen(onBack: () -> Unit, onOpenPermissions: () -> Unit) {
     val graph = rememberGraph()
@@ -58,6 +118,23 @@ internal fun ControlScreen(onBack: () -> Unit, onOpenPermissions: () -> Unit) {
             ) {
                 context.startActivitySafely(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS), Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
             }
+        }
+
+        sectionHeader("Pantalla bloqueada")
+        item(key = "unlock") {
+            val credentials by graph.credentials.credentials.collectAsState()
+            var editing by remember { mutableStateOf(false) }
+            val saved = !credentials.screenPin.isNullOrEmpty()
+            SettingsLink(
+                icon = Icons.Outlined.LockOpen,
+                title = if (saved) "Desbloqueo automático activado" else "Desbloqueo automático",
+                summary = if (saved) {
+                    "Si una tarea necesita la pantalla y el móvil está bloqueado, Agentr teclea tu PIN y vuelve a bloquearlo al terminar. Toca para cambiarlo o quitarlo."
+                } else {
+                    "Guarda el PIN del móvil (cifrado) para que las tareas programadas puedan desbloquearlo solas. Sin él, Agentr te avisa y espera a que desbloquees."
+                },
+            ) { editing = true }
+            if (editing) PinDialog(saved = saved, onDone = { editing = false })
         }
 
         sectionHeader("Modo de control")

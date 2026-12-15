@@ -37,6 +37,8 @@ data class Credentials(
     val openAiApiKey: String? = null,
     val anthropicApiKey: String? = null,
     val geminiApiKey: String? = null,
+    /** The phone's lock PIN/password, so the agent can unlock the screen by itself (opt-in, see ScreenGuard). */
+    val screenPin: String? = null,
 )
 
 /** Credentials encrypted at rest with an Android Keystore AES-GCM key. */
