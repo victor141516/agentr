@@ -358,9 +358,6 @@ fun ChatScreen(
         androidx.compose.animation.AnimatedVisibility(mine.isNotEmpty() && !running) {
             BackgroundStrip(mine)
         }
-        androidx.compose.animation.AnimatedVisibility(c.todo.isNotEmpty()) {
-            TodoCard(c.todo, running = run != null)
-        }
         Composer(
             value = vm.input,
             onValueChange = { vm.input = it },
@@ -385,6 +382,7 @@ fun ChatScreen(
             conversation = conversationState?.takeIf { it.conversationId == conversationId },
             onEndConversation = { ConversationMode.stop(null) },
             onInterruptConversation = ConversationMode::interrupt,
+            todo = c.todo,
             suggestion = suggestion?.text?.takeIf { s -> c.messages.lastOrNull()?.id == suggestion?.afterMessageId && run == null && !s.isBlank() },
         )
     }

@@ -116,6 +116,8 @@ fun Composer(
     onInterruptConversation: () -> Unit = {},
     /** AI-suggested next message: shown as the empty box's placeholder; a double tap on the box writes it in. */
     suggestion: String? = null,
+    /** The agent's task list: shown at the top of the box, above a divider; unfolding it makes the box grow. */
+    todo: List<com.agentr.core.model.TodoItem> = emptyList(),
 ) {
     AppGlassPanel(
         classicColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -125,6 +127,12 @@ fun Composer(
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
         Column(Modifier.animateContentSize()) {
+            AnimatedVisibility(todo.isNotEmpty()) {
+                Column {
+                    TodoHeader(todo, running = running)
+                    androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                }
+            }
             AnimatedVisibility(queued != null) {
                 QueuedMessage(queued.orEmpty(), onEditQueued)
             }

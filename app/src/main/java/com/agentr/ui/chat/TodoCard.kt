@@ -39,27 +39,21 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.agentr.core.model.TodoItem
 import com.agentr.core.model.TodoStatus
-import com.agentr.ui.glass.AppGlassPanel
 
 /**
- * The agent's task list above the composer. Folded: the item in progress (with a small spinner while the agent works)
+ * The agent's task list at the top of the composer's box. Folded: the item in progress (with a small spinner while the agent works)
  * and a thin bar with the progress of the whole list. Tapped: unfolds every item with its state.
  */
 @Composable
-fun TodoCard(items: List<TodoItem>, running: Boolean, modifier: Modifier = Modifier) {
+fun TodoHeader(items: List<TodoItem>, running: Boolean, modifier: Modifier = Modifier) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     val done = items.count { it.status == TodoStatus.DONE }
     val progress by animateFloatAsState(if (items.isEmpty()) 0f else done.toFloat() / items.size, label = "todo progress")
     val current = items.firstOrNull { it.status == TodoStatus.IN_PROGRESS }
         ?: items.firstOrNull { it.status == TodoStatus.PENDING }
-    AppGlassPanel(
-        classicColor = MaterialTheme.colorScheme.surfaceContainer,
-        shape = RoundedCornerShape(20.dp),
-        modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-    ) {
         Column(
-            Modifier
-                .clip(RoundedCornerShape(20.dp))
+            modifier
+                .fillMaxWidth()
                 .clickable(onClickLabel = if (expanded) "Plegar la lista de tareas" else "Ver la lista de tareas") { expanded = !expanded }
                 .animateContentSize()
                 .padding(horizontal = 16.dp, vertical = 10.dp)
@@ -99,7 +93,6 @@ fun TodoCard(items: List<TodoItem>, running: Boolean, modifier: Modifier = Modif
                 }
             }
         }
-    }
 }
 
 @Composable
