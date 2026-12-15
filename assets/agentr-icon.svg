@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="256" height="256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="108" y2="108" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#2A1C93"/>
+      <stop offset="0.55" stop-color="#4B36D6"/>
+      <stop offset="1" stop-color="#7A5CFF"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="51" cy="57" r="46" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff" stop-opacity="0.25"/>
+      <stop offset="0.6" stop-color="#fff" stop-opacity="0.08"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="spark" x1="51" y1="33" x2="51" y2="81" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#D9D0FF"/>
+    </linearGradient>
+    <clipPath id="round"><rect width="108" height="108" rx="24"/></clipPath>
+  </defs>
+  <g clip-path="url(#round)">
+    <rect width="108" height="108" fill="url(#bg)"/>
+    <circle cx="54" cy="54" r="46" fill="url(#glow)"/>
+    <circle cx="54" cy="54" r="31" fill="none" stroke="#fff" stroke-opacity="0.15" stroke-width="1.2"/>
+    <path d="M51,33C52.6,49.5 58.5,55.4 75,57C58.5,58.6 52.6,64.5 51,81C49.4,64.5 43.5,58.6 27,57C43.5,55.4 49.4,49.5 51,33Z" fill="url(#spark)"/>
+    <path d="M71,30C71.5,35 73,36.5 78,37C73,37.5 71.5,39 71,44C70.5,39 69,37.5 64,37C69,36.5 70.5,35 71,30Z" fill="#fff"/>
+    <circle cx="35" cy="37" r="2.5" fill="#D9D0FF"/>
+  </g>
+</svg>
