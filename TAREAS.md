@@ -120,4 +120,5 @@ Objetivo: que el agente pueda "entregar" un archivo al usuario y que este lo abr
 ## Próximas (pendientes de hablar)
 
 - [x] **Lista de tareas del agente (to-do)**: tools para crear la lista, añadir, marcar/desmarcar como completado, borrar elementos y cerrarla. Si existe, se manda siempre al modelo (hechos y pendientes); el prompt le dice que la use cuando le parezca útil; se muestra en el chat como parte de la conversación.
+- [ ] **Interfaz web**: un servidor dentro de la app para que cualquiera que se conecte al móvil por la red con un navegador vea y use el agente (conversaciones, chat, progreso en vivo). Por decidir: protección de acceso (contraseña o token), qué redes (wifi local, Tailscale) y si se puede activar y desactivar en Ajustes.
 - [ ] **Otros proveedores de voz (TTS)**: investigar alternativas al motor de Android, conectándolas en `voice/ReadAloud`. Solo investigación por ahora.
