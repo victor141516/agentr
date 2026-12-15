@@ -28,6 +28,10 @@ object ReadAloud {
     @Volatile var spokenText: String = ""
         private set
     @Volatile private var lastUtterance: String? = null
+    @Volatile private var lastDone: String? = null
+    private val _voiceBusy = MutableStateFlow(false)
+    /** True while the voice is actually sounding (a streamed reading can be open but silent, waiting for text). */
+    val voiceBusy: StateFlow<Boolean> = _voiceBusy.asStateFlow()
 
     private suspend fun engine(context: Context): TextToSpeech? {
         ready?.let { return if (it.await()) tts else null }
@@ -35,11 +39,12 @@ object ReadAloud {
         ready = deferred
         val engine = TextToSpeech(context.applicationContext) { status -> deferred.complete(status == TextToSpeech.SUCCESS) }
         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(id: String) { if (id.endsWith("#0")) VoiceTrace.mark("tts_playing") }
-            override fun onDone(id: String) { if (id == lastUtterance) _speaking.value = null }
+            override fun onStart(id: String) { _voiceBusy.value = true; if (id.endsWith("#0")) VoiceTrace.mark("tts_playing") }
+            // A streamed reading still being written does not end when the voice catches up with the text.
+            override fun onDone(id: String) { lastDone = id; if (id == lastUtterance) _voiceBusy.value = false; if (id == lastUtterance && stream?.let { id.startsWith(it.key + "#") } != true) _speaking.value = null }
             @Deprecated("Deprecated in Java")
-            override fun onError(id: String) { if (id == lastUtterance) _speaking.value = null }
-            override fun onStop(id: String, interrupted: Boolean) { if (id == lastUtterance) _speaking.value = null }
+            override fun onError(id: String) { lastDone = id; if (id == lastUtterance) _voiceBusy.value = false; if (id == lastUtterance && stream?.let { id.startsWith(it.key + "#") } != true) _speaking.value = null }
+            override fun onStop(id: String, interrupted: Boolean) { if (id == lastUtterance) { _voiceBusy.value = false; _speaking.value = null } }
         })
         tts = engine
         return if (deferred.await()) engine else { ready = null; tts = null; null }
@@ -99,14 +104,96 @@ object ReadAloud {
     }
 
     fun stop() {
+        stream = null
         tts?.stop()
+        _voiceBusy.value = false
         _speaking.value = null
+    }
+
+    // ---- Streaming: read a reply while it is still being written --------------------------------------------
+
+    /** The open streamed reading: what of the text was already queued, and how many utterances so far. */
+    private class Stream(val key: String) {
+        var consumed = 0
+        var utterances = 0
+        val spoken = StringBuilder()
+        var finished = false
+    }
+
+    @Volatile private var stream: Stream? = null
+
+    /** Starts reading [key] in pieces: feed it with [feedStream] as the text grows and close it with [endStream]. */
+    suspend fun beginStream(context: Context, key: String, voiceName: String, ratePercent: Int): Boolean {
+        val engine = engine(context) ?: return false
+        engine.stop()
+        val voice = runCatching { engine.voices.orEmpty() }.getOrDefault(emptySet())
+            .firstOrNull { it.name == voiceName && "notInstalled" !in it.features.orEmpty() }
+        if (voice != null) engine.voice = voice else engine.language = Locale("es", "ES")
+        engine.setSpeechRate(ratePercent.coerceIn(50, 250) / 100f)
+        stream = Stream(key)
+        spokenText = ""
+        lastUtterance = null
+        _speaking.value = key
+        return true
+    }
+
+    /**
+     * The whole text written so far ([markdown]); the sentences completed since the last call are queued after
+     * what is being read. An unfinished sentence waits for the next call (or [endStream]).
+     */
+    fun feedStream(key: String, markdown: String) {
+        val s = stream?.takeIf { it.key == key } ?: return
+        if (markdown.length < s.consumed) return
+        val ready = SpeechText.completedPrefix(markdown, s.consumed)
+        if (ready > s.consumed) {
+            queue(s, markdown.substring(s.consumed, ready))
+            s.consumed = ready
+        }
+    }
+
+    /** No more text for [key]: reads what is left and marks the end, so [speaking] clears when the voice finishes. */
+    fun endStream(key: String, markdown: String) {
+        val s = stream?.takeIf { it.key == key } ?: return
+        if (markdown.length > s.consumed) queue(s, markdown.substring(s.consumed))
+        s.consumed = markdown.length
+        s.finished = true
+        stream = null
+        // Nothing was ever queued (empty reply), or the voice already went through every piece.
+        if (s.utterances == 0 || lastUtterance == null || lastDone == lastUtterance) _speaking.value = null
+    }
+
+    private fun queue(s: Stream, markdown: String) {
+        val engine = tts ?: return
+        for (chunk in SpeechText.chunks(SpeechText.clean(markdown))) {
+            val id = "${s.key}#${s.utterances++}"
+            lastUtterance = id
+            s.spoken.append(chunk).append(' ')
+            spokenText = s.spoken.toString()
+            engine.speak(chunk, TextToSpeech.QUEUE_ADD, Bundle(), id)
+        }
     }
 }
 
 /** Turns Markdown into text that sounds right when read aloud. */
 object SpeechText {
     private const val MAX_CHUNK = 3500
+
+    /**
+     * Where the text that can already be read ends, from [from]: after the last complete sentence (., !, ?, … or a
+     * line break followed by more text), never inside an open code block or table row. Returns [from] when nothing
+     * new is complete.
+     */
+    fun completedPrefix(md: String, from: Int): Int {
+        if (md.length <= from) return from
+        // An unclosed code block: wait until it closes.
+        val fences = Regex("```").findAll(md).count()
+        val limit = if (fences % 2 == 1) md.lastIndexOf("```") else md.length
+        var end = from
+        Regex("[.!?…](?=\\s)|\\n").findAll(md.substring(0, limit)).forEach { m ->
+            if (m.range.last + 1 > end) end = m.range.last + 1
+        }
+        return end
+    }
 
     fun clean(md: String): String {
         var t = md.replace("\r", "")

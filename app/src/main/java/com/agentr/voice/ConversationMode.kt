@@ -245,47 +245,70 @@ object ConversationMode {
         update { it.copy(phase = Phase.THINKING, said = shown, reply = "") }
         if (graph.agent.runs.value[conversationId] != null) graph.agent.runs.first { it[conversationId] == null }
         VoiceTrace.mark("send")
-        val spoken = HashSet<String>()
         graph.agent.send(conversationId, message)
         graph.agent.runs.first { it[conversationId] != null }
         VoiceTrace.mark("agent_start")
+        if (ReadAloud.speaking.value != null) ReadAloud.speaking.first { it == null }
+        val key = "conv-${System.currentTimeMillis()}"
+        // The reply is read while it is written: each finished sentence goes to the voice at once. Once the user
+        // talks over it (ReadAloud.stop), the rest of this turn's reply is no longer read.
+        var started = false
+        var interrupted = false
+        var lastReply = ""
         kotlinx.coroutines.coroutineScope {
-            // Show the reply as it is written: persisted assistant text of this turn plus the live draft.
-            val shownReply = launch {
+            // Persisted assistant text of this turn plus the live draft: shown on screen and fed to the voice.
+            val reader = launch {
                 combine(graph.conversations.observe(conversationId), graph.agent.runs) { c, runs ->
-                    val msgs = c?.messages.orEmpty()
-                    val lastUser = msgs.indexOfLast { it.role == Role.USER }
-                    val done = msgs.drop(lastUser + 1).filter { it.role == Role.ASSISTANT }
-                        .flatMap { m -> m.parts.filterIsInstance<Part.Text>().map { it.text.trim() } }.filter { it.isNotEmpty() }
-                    val draft = runs[conversationId]?.draftText?.trim().orEmpty()
-                    (if (draft.isNotEmpty() && done.lastOrNull() != draft) done + draft else done).joinToString("\n\n")
-                }.collect { r -> update { it.copy(reply = r) } }
-            }
-            // Read at once the sentence that comes with tool calls ("Vale, miro el código…").
-            val early = launch {
-                graph.conversations.observe(conversationId).collect { c ->
                     val msgs = c?.messages.orEmpty()
                     val lastUser = msgs.indexOfLast { it.role == Role.USER }
                     val turnMessages = msgs.drop(lastUser + 1)
                     if (turnMessages.any { m -> m.role == Role.ASSISTANT && m.parts.any { it is Part.ToolCall && it.name in SCREEN_TOOLS } }) {
                         usingScreen.value = true
                     }
-                    turnMessages.filter { m -> m.role == Role.ASSISTANT && m.id !in spoken && m.parts.any { it is Part.ToolCall } }
-                        .forEach { m ->
-                            spoken += m.id
-                            val text = m.parts.filterIsInstance<Part.Text>().joinToString("\n") { it.text }.trim()
-                            if (text.isNotEmpty()) speak(context, graph, "conv-early-${m.id}", text)
+                    val done = turnMessages.filter { it.role == Role.ASSISTANT }
+                        .flatMap { m -> m.parts.filterIsInstance<Part.Text>().map { it.text.trim() } }.filter { it.isNotEmpty() }
+                    val draft = runs[conversationId]?.draftText?.trim().orEmpty()
+                    (if (draft.isNotEmpty() && done.lastOrNull() != draft) done + draft else done).joinToString("\n\n")
+                }.collect { r ->
+                    lastReply = r
+                    update { it.copy(reply = r) }
+                    if (interrupted || r.isBlank()) return@collect
+                    if (!started) {
+                        val s = graph.settings.current
+                        if (!ReadAloud.beginStream(context, key, s.ttsVoice, s.ttsRatePercent)) { interrupted = true; return@collect }
+                        started = true
+                        VoiceTrace.mark("tts_request", "streaming")
+                    }
+                    if (ReadAloud.speaking.value != key) { interrupted = true; return@collect }
+                    ReadAloud.feedStream(key, r)
+                }
+            }
+            // SPEAKING while the voice sounds, THINKING while the agent works in silence.
+            val phase = launch {
+                ReadAloud.voiceBusy.collect { busy ->
+                    update {
+                        when {
+                            busy && it.phase == Phase.THINKING -> it.copy(phase = Phase.SPEAKING)
+                            !busy && it.phase == Phase.SPEAKING -> it.copy(phase = Phase.THINKING)
+                            else -> it
                         }
+                    }
                 }
             }
             graph.agent.runs.first { it[conversationId] == null }
-            early.cancel()
-            shownReply.cancel()
+            reader.cancel()
+            VoiceTrace.mark("agent_end")
+            val answer = lastAnswer(graph, conversationId)
+            update { it.copy(reply = answer) }
+            if (started && !interrupted && ReadAloud.speaking.value == key) {
+                // The final text, in case the last draft update was missed; then wait for the voice to finish.
+                ReadAloud.endStream(key, if (answer.startsWith(lastReply)) answer else lastReply)
+                update { it.copy(phase = Phase.SPEAKING) }
+                ReadAloud.speaking.first { it != key }
+                VoiceTrace.mark("tts_done")
+            }
+            phase.cancel()
         }
-        VoiceTrace.mark("agent_end")
-        val answer = lastAnswer(graph, conversationId, skip = spoken)
-        update { it.copy(reply = lastAnswer(graph, conversationId)) }
-        if (answer.isNotBlank()) speak(context, graph, "conv-${System.currentTimeMillis()}", answer)
     }
 
     /** Reads [text] aloud and waits for it (or for the user to talk over it). Phase is SPEAKING meanwhile. */
@@ -318,8 +341,8 @@ object ConversationMode {
         val messages = graph.conversations.get(conversationId)?.messages.orEmpty()
         val lastUser = messages.indexOfLast { it.role == Role.USER }
         return messages.drop(lastUser + 1).filter { it.role == Role.ASSISTANT && it.id !in skip }
-            .flatMap { m -> m.parts.filterIsInstance<Part.Text>().map { it.text } }
-            .joinToString("\n\n").trim()
+            .flatMap { m -> m.parts.filterIsInstance<Part.Text>().map { it.text.trim() } }.filter { it.isNotEmpty() }
+            .joinToString("\n\n")
     }
 
     /** Cloud engine (the preferred one, else Claude, Codex, Gemini) when signed in; otherwise the system recognizer. */
