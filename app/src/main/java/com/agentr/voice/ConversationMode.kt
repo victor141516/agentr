@@ -168,13 +168,9 @@ object ConversationMode {
             launch {
                 for (phrase in session.phrases) {
                     VoiceTrace.mark("heard", phrase)
-                    val external = AudioRoute.echoRisk(context)
-                    val spokenNow = ReadAloud.spokenText
-                    VoiceTrace.mark("echo_check", "externo=$external fase=${_state.value?.phase} recordado=${EchoFilter.words(spokenNow).size} palabras")
-                    val clean = if (external) EchoFilter.stripEcho(phrase, spokenNow) else phrase
-                    if (clean != phrase) VoiceTrace.mark("echo_filtered", if (clean.isBlank()) "todo era eco" else "queda: $clean")
-                    else if (!external) VoiceTrace.mark("echo_off", "auriculares: sin filtro")
-                    if (clean.isBlank()) continue
+                    // The agent's own voice never gets here: call audio lets the platform echo canceller remove it.
+                    val clean = phrase.trim()
+                    if (clean.isEmpty()) continue
                     if (normalizeName(clean).trim(' ', '.', '!', '¡') in STOP_WORDS) {
                         finish("Modo conversación terminado")
                         return@launch
@@ -201,12 +197,8 @@ object ConversationMode {
                 combine(ReadAloud.speaking, session.text) { speaking, text -> speaking != null && text.isNotBlank() }
                     .collect { talkingOver ->
                         if (talkingOver && _state.value?.phase == Phase.SPEAKING) {
-                            val text = session.text.value
-                            // External speakers: only words the agent is not saying count (the voice may be just starting).
-                            if (!AudioRoute.echoRisk(context) || (ReadAloud.spokenText.isNotBlank() && EchoFilter.isUserSpeech(text, ReadAloud.spokenText))) {
-                                VoiceTrace.mark("barge_in", text)
-                                ReadAloud.stop()
-                            }
+                            VoiceTrace.mark("barge_in", session.text.value)
+                            ReadAloud.stop()
                         }
                     }
             }

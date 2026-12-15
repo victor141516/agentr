@@ -61,20 +61,4 @@ object AudioRoute {
         am.clearCommunicationDevice()
         am.mode = AudioManager.MODE_NORMAL
     }
-
-    /**
-     * True when the microphone may hear the agent's voice: external speakers, and also the phone's own loudspeaker,
-     * since the platform echo canceller does not reliably remove text-to-speech played on the media path.
-     */
-    fun echoRisk(context: Context): Boolean {
-        if (external(context)) return true
-        val am = context.getSystemService(AudioManager::class.java)
-        val device = am.getAudioDevicesForAttributes(
-            android.media.AudioAttributes.Builder()
-                .setUsage(android.media.AudioAttributes.USAGE_ASSISTANT)
-                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
-                .build(),
-        ).firstOrNull()
-        return device == null || device.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER || device.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER_SAFE
-    }
 }

@@ -24,24 +24,6 @@ object ReadAloud {
     private var ready: CompletableDeferred<Boolean>? = null
     private val _speaking = MutableStateFlow<String?>(null)
     val speaking: StateFlow<String?> = _speaking.asStateFlow()
-    /** Pieces read aloud recently (time, text): their echo can reach the microphone well after a new reading starts. */
-    private val recent = java.util.concurrent.ConcurrentLinkedDeque<Pair<Long, String>>()
-
-    /** Everything read aloud in the last [ECHO_WINDOW_MS] (as spoken), used to recognise its echo in the microphone. */
-    val spokenText: String
-        get() {
-            val since = System.currentTimeMillis() - ECHO_WINDOW_MS
-            while (recent.peekFirst()?.let { it.first < since && recent.size > 1 } == true) recent.pollFirst()
-            return recent.filter { it.first >= since }.joinToString(" ") { it.second }
-        }
-
-    private fun remember(text: String) {
-        recent.addLast(System.currentTimeMillis() to text)
-        while (recent.size > 200) recent.pollFirst()
-    }
-
-    private const val ECHO_WINDOW_MS = 90_000L
-
     /** Conversation mode: play the voice as call audio, so the echo canceller can remove it from the microphone. */
     @Volatile var callAudio = false
 
@@ -102,7 +84,6 @@ object ReadAloud {
         val engine = engine(context) ?: return false
         val chunks = SpeechText.chunks(if (preview) markdown else SpeechText.clean(markdown))
         if (chunks.isEmpty()) return true
-        remember(chunks.joinToString(" "))
         engine.stop()
         applyAttributes(engine)
         val voice = runCatching { engine.voices.orEmpty() }.getOrDefault(emptySet())
@@ -143,7 +124,6 @@ object ReadAloud {
     private class Stream(val key: String) {
         var consumed = 0
         var utterances = 0
-        val spoken = StringBuilder()
         var finished = false
     }
 
@@ -195,8 +175,6 @@ object ReadAloud {
         for (chunk in SpeechText.chunks(SpeechText.clean(markdown))) {
             val id = "${s.key}#${s.utterances++}"
             lastUtterance = id
-            s.spoken.append(chunk).append(' ')
-            remember(chunk)
             engine.speak(chunk, TextToSpeech.QUEUE_ADD, Bundle(), id)
         }
     }
