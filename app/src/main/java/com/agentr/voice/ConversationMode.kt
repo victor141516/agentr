@@ -389,6 +389,13 @@ object ConversationMode {
         return if (interrupted) {
             VoiceTrace.mark("barge_in", heard.second)
             ReadAloud.stop()
+            // Show what the user says as they go on (the agent may still be working until the turn ends).
+            graph.scope.launch {
+                while (!result.isCompleted && _state.value != null) {
+                    if (_state.value?.phase != Phase.LISTENING) setOverheard(dictation.partial.value)
+                    delay(100)
+                }
+            }
             BargeIn(dictation, result)
         } else {
             dictation.stop()
