@@ -65,6 +65,11 @@ class CloudDictation(
     private val engine: VoiceEngine,
     /** Record with echo cancellation (VOICE_COMMUNICATION), to listen while the phone itself is speaking. */
     private val echoCancel: Boolean = false,
+    /**
+     * Audio from elsewhere instead of the phone's microphone (the web remote's browser): 16 kHz mono PCM16 chunks.
+     * Closing the channel ends the capture like [stop].
+     */
+    private val external: kotlinx.coroutines.channels.ReceiveChannel<ByteArray>? = null,
 ) {
 
     enum class Phase { CONNECTING, LISTENING, TRANSCRIBING }
@@ -121,7 +126,32 @@ class CloudDictation(
      * whether it sounds like speech. Pauses do not end the capture.
      */
     @SuppressLint("MissingPermission") // Callers check RECORD_AUDIO before starting.
-    private suspend fun capture(onChunk: suspend (ByteArray, Boolean) -> Unit) =
+    private suspend fun capture(onChunk: suspend (ByteArray, Boolean) -> Unit) {
+        if (external != null) captureExternal(external, onChunk) else captureMic(onChunk)
+    }
+
+    /** Same as the microphone capture, reading the chunks a remote client sends. */
+    private suspend fun captureExternal(source: kotlinx.coroutines.channels.ReceiveChannel<ByteArray>, onChunk: suspend (ByteArray, Boolean) -> Unit) {
+        _phase.value = Phase.LISTENING
+        var elapsedMs = 0L
+        try {
+            while (kotlinx.coroutines.currentCoroutineContext().isActive && !stopRequested && elapsedMs < MAX_RECORDING_MS) {
+                // Wake up now and then to notice stop() even when no audio arrives.
+                val next = kotlinx.coroutines.withTimeoutOrNull(200) { source.receiveCatching() } ?: continue
+                val chunk = next.getOrNull() ?: break
+                if (chunk.isEmpty()) continue
+                val db = dbfs(chunk)
+                _level.value = ((db + 50f) / 40f).coerceIn(0f, 1f)
+                elapsedMs += chunk.size * 1000L / BYTES_PER_SECOND
+                onChunk(chunk, db > SPEECH_DBFS)
+            }
+        } finally {
+            _level.value = 0f
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun captureMic(onChunk: suspend (ByteArray, Boolean) -> Unit) =
         withContext(Dispatchers.IO) {
             val minBuffer = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             val record = AudioRecord(

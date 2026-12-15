@@ -35,6 +35,8 @@ object WebRemote {
         @Volatile var lastSeen = System.currentTimeMillis()
         @Volatile var approvedAt = 0L
         val sockets: MutableSet<WebSocketConnection> = ConcurrentHashMap.newKeySet()
+        /** Voice streams (dictation, conversation mode): keep the session connected but get no chat events. */
+        val voiceSockets: MutableSet<WebSocketConnection> = ConcurrentHashMap.newKeySet()
     }
 
     /** What the home screen shows. */
@@ -102,7 +104,7 @@ object WebRemote {
         watcher = null
         api?.stopEvents()
         api = null
-        sessions.values.forEach { s -> s.sockets.forEach { it.close() } }
+        sessions.values.forEach { s -> (s.sockets + s.voiceSockets).forEach { it.close() } }
         sessions.clear()
         http?.stop(); https?.stop()
         http = null; https = null
@@ -111,7 +113,7 @@ object WebRemote {
     }
 
     private fun connected(s: Session, now: Long) = when (s.status) {
-        Status.APPROVED -> s.sockets.isNotEmpty()
+        Status.APPROVED -> s.sockets.isNotEmpty() || s.voiceSockets.isNotEmpty()
         Status.PENDING -> now - s.lastSeen < PENDING_ALIVE_MS
         Status.REJECTED -> false
     }
@@ -170,7 +172,7 @@ object WebRemote {
     /** Disconnects an approved browser (it has to ask again). */
     fun kick(context: Context, token: String) {
         val s = sessions.remove(token) ?: return
-        s.sockets.forEach { it.close() }
+        (s.sockets + s.voiceSockets).forEach { it.close() }
         WebApprovals.cancel(context, token)
         publish(_state.value?.idleSecondsLeft)
     }

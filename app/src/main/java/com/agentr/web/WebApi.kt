@@ -48,6 +48,8 @@ import java.io.File
  */
 class WebApi(private val context: Context, private val graph: AppGraph) {
     private var jobs = mutableListOf<Job>()
+    private val settings = WebSettings(context, graph)
+    val voice = WebVoice(context, graph)
 
     // ---- HTTP ----------------------------------------------------------------------------------------------
 
@@ -73,6 +75,34 @@ class WebApi(private val context: Context, private val graph: AppGraph) {
             }
             parts.size == 3 && parts[0] == "conversations" && r.method == "POST" -> action(parts[1], parts[2], body(r))
             parts == listOf("media") -> media(r.query["path"].orEmpty())
+            parts == listOf("settings") && r.method == "GET" -> HttpResponse.json(settings.settingsJson().toString())
+            parts == listOf("settings") && r.method == "POST" -> {
+                val b = body(r)
+                val key = b.s("key") ?: return HttpResponse.json("""{"error":"key"}""", 400)
+                if (!settings.set(key, b["value"] ?: JsonNull)) return HttpResponse.json("""{"error":"unknown_setting"}""", 400)
+                HttpResponse.json(settings.settingsJson().toString())
+            }
+            parts == listOf("memory") -> HttpResponse.json(settings.memoryJson().toString())
+            parts.size == 2 && parts[0] == "memory" ->
+                if (settings.memoryAction(parts[1], body(r))) HttpResponse.json(settings.memoryJson().toString()) else HttpResponse.json("""{"error":"invalid"}""", 400)
+            parts == listOf("routines") -> HttpResponse.json(settings.routinesJson().toString())
+            parts.size == 2 && parts[0] == "routines" -> {
+                val conv = settings.routineAction(parts[1], body(r)) ?: return HttpResponse.json("""{"error":"invalid"}""", 400)
+                HttpResponse.json(buildJsonObject { put("routines", settings.routinesJson()); if (conv.isNotEmpty()) put("conversationId", conv) }.toString())
+            }
+            parts == listOf("tools") && r.method == "GET" -> HttpResponse.json(settings.toolsJson().toString())
+            parts == listOf("tools") && r.method == "POST" ->
+                if (settings.toolAction(body(r))) HttpResponse.json(settings.toolsJson().toString()) else HttpResponse.json("""{"error":"invalid"}""", 400)
+            parts == listOf("voice") -> HttpResponse.json(buildJsonObject {
+                put("engine", voice.engine()?.label)
+                put("secure", r.secure)
+            }.toString())
+            parts == listOf("tts") && r.method == "POST" -> {
+                val text = body(r).s("text").orEmpty()
+                val wav = kotlinx.coroutines.runBlocking { voice.synthesize(text) }
+                    ?: return HttpResponse.json("""{"error":"tts"}""", 500)
+                HttpResponse(200, "audio/wav", wav)
+            }
             parts == listOf("logout") -> {
                 WebRemote.sessionOf(r)?.let { WebRemote.kick(context, it.token) }
                 HttpResponse.json("{}")
@@ -307,6 +337,15 @@ class WebApi(private val context: Context, private val graph: AppGraph) {
     // ---- Live events -------------------------------------------------------------------------------------------
 
     fun upgrade(r: HttpRequest): WebSocketHandler? {
+        if (r.path == "/ws/voice") {
+            val s = WebRemote.approved(r) ?: return null
+            val inner = voice.listener(continuous = r.query["continuous"] == "1")
+            // A voice socket also counts as "connected" for the auto shut-off.
+            return object : WebSocketHandler by inner {
+                override fun onOpen(ws: WebSocketConnection) { s.voiceSockets += ws; inner.onOpen(ws) }
+                override fun onClose(ws: WebSocketConnection) { s.voiceSockets -= ws; inner.onClose(ws) }
+            }
+        }
         if (r.path != "/ws") return null
         val session = WebRemote.approved(r) ?: return null
         return object : WebSocketHandler {
@@ -379,5 +418,6 @@ class WebApi(private val context: Context, private val graph: AppGraph) {
     fun stopEvents() {
         jobs.forEach { it.cancel() }
         jobs.clear()
+        voice.shutdown()
     }
 }

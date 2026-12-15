@@ -195,7 +195,7 @@ object VoiceInput {
      * stays still (and the microphone is quiet). Other engines: a pause after speech. A long silence also restarts
      * the segment, to keep the connection fresh.
      */
-    private suspend fun endOfPhrase(segment: CloudDictation, claude: Boolean) {
+    internal suspend fun endOfPhrase(segment: CloudDictation, claude: Boolean) {
         val started = System.currentTimeMillis()
         var heardSpeech = false
         var lastText = ""

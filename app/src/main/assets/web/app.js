@@ -163,15 +163,19 @@ function onEvent(ev) {
       break;
     case 'run':
       if (cur && ev.id === cur.id) {
+        // A new step starts with an empty draft: whatever the old one had left unread is read now.
+        const had = state.draft[cur.id] || '';
+        const next = ev.run ? (ev.run.draftText || '') : '';
+        if (had && next.length < had.length) { readAlongDraft(cur.id, had, true); voice.readTo[cur.id] = 0; }
         cur.run = ev.run;
-        state.draft[cur.id] = ev.run ? (ev.run.draftText || '') : '';
+        state.draft[cur.id] = next;
         if (!ev.run) refreshCurrent();
         renderComposerState(); renderLive();
       }
       break;
     case 'delta':
       state.draft[ev.id] = (state.draft[ev.id] || '') + ev.text;
-      if (cur && ev.id === cur.id) renderLive();
+      if (cur && ev.id === cur.id) { renderLive(); readAlongDraft(ev.id, state.draft[ev.id], false); }
       break;
     case 'suggestion':
       if (cur && ev.id === cur.id) { cur.suggestion = ev.text; renderComposerState(); }
@@ -202,7 +206,7 @@ function renderList() {
   if (pinned.length && rest.length) html += '<div class="section">Recientes</div>';
   html += rest.map(row).join('');
   $('list').innerHTML = html || '<div class="muted small" style="padding:12px">Sin conversaciones</div>';
-  $('list').querySelectorAll('.item').forEach((el) => el.onclick = () => { openConversation(el.dataset.id); $('sidebar').classList.remove('open'); });
+  $('list').querySelectorAll('.item').forEach((el) => el.onclick = () => { closeSettings(); openConversation(el.dataset.id); $('sidebar').classList.remove('open'); });
 }
 
 // ---- Chat ------------------------------------------------------------------------------------------------
@@ -243,6 +247,7 @@ function renderChat(scroll) {
   $('composer').classList.remove('hidden');
   $('messages').innerHTML = c.messages.map(renderMessage).join('') + '<div id="live"></div>';
   $('messages').querySelectorAll('img.att').forEach((img) => img.onclick = () => view(img.src));
+  addSpeakButtons();
   renderLive();
   renderComposerState();
   if (stick) toBottom();
@@ -396,6 +401,7 @@ async function send() {
     renderAttachments();
     autosize();
     c.suggestion = null;
+    voice.readTo[c.id] = 0;
   } finally { $('send').disabled = false; }
 }
 
@@ -417,7 +423,7 @@ function renderAttachments() {
 
 // ---- Header actions ----------------------------------------------------------------------------------------
 
-$('new-chat').onclick = async () => { const r = await api('/api/conversations', {}); await loadList(); openConversation(r.id); $('input').focus(); };
+$('new-chat').onclick = async () => { closeSettings(); const r = await api('/api/conversations', {}); await loadList(); openConversation(r.id); $('input').focus(); };
 $('act-pin').onclick = () => api(`/api/conversations/${state.current.id}/pin`, { pinned: !state.current.pinned });
 $('act-rename').onclick = () => {
   const t = prompt('Nuevo título', state.current.title);
@@ -442,12 +448,14 @@ $('viewer').onclick = () => $('viewer').classList.add('hidden');
 
 // ---- Start -----------------------------------------------------------------------------------------------
 
-function start() {
+function start(info) {
+  state.httpsPort = info && info.httpsPort;
   $('gate').classList.add('hidden');
   $('app').classList.remove('hidden');
   connect();
   const id = location.hash.slice(1);
-  if (id) openConversation(id);
+  if (id === 'ajustes') openSettings();
+  else if (id) openConversation(id);
 }
 
-hello();
+// Started from extras.js, once voice and settings are defined.

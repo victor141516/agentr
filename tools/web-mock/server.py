@@ -115,7 +115,66 @@ def create(title="Nueva conversación", messages=(), pinned=False, todo=(), upda
     return cid
 
 
+# ---- Settings, memory, routines, tools ----------------------------------------------------------------------
+
+settings = {}
+memory = []
+routines = []
+tools = []
+
+
+def seed_settings():
+    settings.clear()
+    settings.update({"authMethod": "CLAUDE_OAUTH", "model": "claude-sonnet-mock", "reasoning": "MEDIUM", "maxSteps": 50,
+                     "yoloMode": False, "memoryEnabled": True, "userName": "Víctor", "customInstructions": "",
+                     "voiceEngine": "CLAUDE", "ttsRatePercent": 100})
+    memory[:] = [{"id": "m1", "text": "Vive en Las Palmas", "createdAt": now_ms()}]
+    routines[:] = [{"id": "r1", "name": "Resumen matinal", "prompt": "Resúmeme las notificaciones", "kind": "daily",
+                    "minuteOfDay": 480, "days": [1, 2, 3, 4, 5], "enabled": True, "notify": True, "nextRun": now_ms() + 3_600_000}]
+    tools[:] = [{"category": "Sistema", "description": "Información y ajustes", "tools": [
+        {"name": "device_info", "title": "Información del dispositivo", "enabled": True, "sensitive": False, "alwaysAllowed": False}]},
+        {"category": "Comunicación", "description": "SMS y llamadas", "tools": [
+            {"name": "send_sms", "title": "Enviar SMS", "enabled": True, "sensitive": True, "alwaysAllowed": False}]}]
+
+
+def settings_json():
+    s = settings
+    opt = lambda pairs: [{"value": v, "label": l} for v, l in pairs]
+    return {"sections": [
+        {"title": "Modelo", "fields": [
+            {"key": "authMethod", "label": "Cuenta", "type": "select", "value": s["authMethod"],
+             "options": opt([("CLAUDE_OAUTH", "Cuenta de Claude"), ("CODEX_OAUTH", "Cuenta de ChatGPT")])},
+            {"key": "model", "label": "Modelo", "type": "select", "value": s["model"],
+             "options": opt([("claude-sonnet-mock", "Sonnet (mock)"), ("claude-opus-mock", "Opus (mock)")])},
+            {"key": "reasoning", "label": "Razonamiento", "type": "select", "value": s["reasoning"],
+             "options": opt([("OFF", "Desactivado"), ("LOW", "Bajo"), ("MEDIUM", "Medio"), ("HIGH", "Alto")])},
+            {"key": "maxSteps", "label": "Pasos máximos", "type": "int", "value": s["maxSteps"], "min": 1, "max": 500}]},
+        {"title": "Comportamiento", "fields": [
+            {"key": "yoloMode", "label": "Modo YOLO", "help": "El agente nunca pide permiso.", "type": "bool", "value": s["yoloMode"]},
+            {"key": "memoryEnabled", "label": "Memoria", "type": "bool", "value": s["memoryEnabled"]},
+            {"key": "userName", "label": "Tu nombre", "type": "text", "value": s["userName"]},
+            {"key": "customInstructions", "label": "Instrucciones personalizadas", "type": "textarea", "value": s["customInstructions"]}]},
+        {"title": "Voz", "fields": [
+            {"key": "voiceEngine", "label": "Motor de dictado", "type": "select", "value": s["voiceEngine"],
+             "options": opt([("CLAUDE", "Claude"), ("CODEX", "ChatGPT")])},
+            {"key": "ttsRatePercent", "label": "Velocidad", "type": "int", "value": s["ttsRatePercent"], "min": 50, "max": 250}]}],
+        "accounts": [{"id": "CLAUDE_OAUTH", "label": "Cuenta de Claude", "connected": True},
+                     {"id": "GEMINI_API_KEY", "label": "Clave de Gemini", "connected": False}]}
+
+
+def wav_tone(seconds=0.4):
+    rate, n = 16000, int(16000 * seconds)
+    data = b"".join(struct.pack("<h", int(3000 * ((i // 20) % 2 * 2 - 1))) for i in range(n))
+    return b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, rate, rate * 2, 2, 16) + \
+        b"data" + struct.pack("<I", len(data)) + data
+
+
+tts_log = []   # texts the page asked to speak (for tests)
+voice_bytes = [0]  # PCM bytes received on voice sockets
+
+
 def seed():
+    seed_settings()
     shot = media_file("screen.png", png(90, 160, (217, 119, 87)))
     create("Batería y pantalla", [
         message("user", [text_part("¿Cuánta batería me queda?")]),
@@ -478,10 +537,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.static(u.path[len("/static/"):])
         if u.path == "/ws":
             return self.websocket()
+        if u.path == "/ws/voice":
+            return self.voice_socket("continuous=1" in (u.query or ""))
         if u.path == "/mock/state":
             with lock:
                 return self.reply(200, {"sessions": [{"token": s.token[:8], "status": s.status, "sockets": len(s.sockets)} for s in sessions.values()],
-                                        "conversations": len(conversations), "runs": list(runs), "queued": queued})
+                                        "conversations": len(conversations), "runs": list(runs), "queued": queued,
+                                        "settings": settings, "tts": tts_log, "voiceBytes": voice_bytes[0]})
         if not self.approved():
             return
         if u.path == "/api/conversations":
@@ -493,6 +555,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if cid not in conversations:
                     return self.reply(404, {"error": "not_found"})
                 return self.reply(200, full(cid))
+        if u.path == "/api/settings":
+            with lock:
+                return self.reply(200, settings_json())
+        if u.path == "/api/memory":
+            return self.reply(200, memory)
+        if u.path == "/api/routines":
+            return self.reply(200, routines)
+        if u.path == "/api/tools":
+            return self.reply(200, tools)
+        if u.path == "/api/voice":
+            return self.reply(200, {"engine": "Claude", "secure": False})
         if u.path == "/api/media":
             path = parse_qs(u.query).get("path", [""])[0]
             if not os.path.abspath(path).startswith(MEDIA) or not os.path.isfile(path):
@@ -525,6 +598,64 @@ class Handler(http.server.BaseHTTPRequestHandler):
         parts = u.path.split("/")
         if len(parts) == 5 and parts[2] == "conversations":
             return self.action(parts[3], parts[4], data)
+        with lock:
+            if u.path == "/api/settings":
+                if data.get("key") not in settings:
+                    return self.reply(400, {"error": "unknown_setting"})
+                settings[data["key"]] = data.get("value")
+                return self.reply(200, settings_json())
+            if u.path.startswith("/api/memory/"):
+                a = parts[3]
+                if a == "add" and data.get("text"):
+                    memory.append({"id": new_id(), "text": data["text"], "createdAt": now_ms()})
+                elif a == "edit":
+                    for m in memory:
+                        if m["id"] == data.get("id"):
+                            m["text"] = data.get("text", m["text"])
+                elif a == "delete":
+                    memory[:] = [m for m in memory if m["id"] != data.get("id")]
+                else:
+                    return self.reply(400, {"error": "invalid"})
+                return self.reply(200, memory)
+            if u.path.startswith("/api/routines/"):
+                a, rid = parts[3], data.get("id")
+                extra = {}
+                if a == "save":
+                    if not data.get("name") or not data.get("prompt"):
+                        return self.reply(400, {"error": "invalid"})
+                    r = next((x for x in routines if x["id"] == rid), None)
+                    if not r:
+                        r = {"id": new_id(), "enabled": True}
+                        routines.append(r)
+                    r.update({k: data[k] for k in ("name", "prompt", "kind", "minuteOfDay", "days", "at", "intervalMinutes", "notify") if k in data})
+                    r["nextRun"] = now_ms() + 3_600_000
+                elif a == "toggle":
+                    for r in routines:
+                        if r["id"] == rid:
+                            r["enabled"] = not r["enabled"]
+                elif a == "delete":
+                    routines[:] = [r for r in routines if r["id"] != rid]
+                elif a == "run":
+                    r = next(x for x in routines if x["id"] == rid)
+                    cid = create(r["name"], [message("user", [text_part(r["prompt"])])])
+                    r["lastConversationId"], r["lastRunAt"] = cid, now_ms()
+                    threading.Thread(target=run_agent, args=(cid, r["prompt"]), daemon=True).start()
+                    extra["conversationId"] = cid
+                else:
+                    return self.reply(400, {"error": "invalid"})
+                return self.reply(200, dict(routines=routines, **extra))
+            if u.path == "/api/tools":
+                for g in tools:
+                    for t in g["tools"]:
+                        if t["name"] == data.get("name"):
+                            if "enabled" in data:
+                                t["enabled"] = bool(data["enabled"])
+                            if "alwaysAllowed" in data:
+                                t["alwaysAllowed"] = bool(data["alwaysAllowed"])
+                return self.reply(200, tools)
+            if u.path == "/api/tts":
+                tts_log.append(data.get("text", ""))
+                return self.reply(200, wav_tone(), "audio/wav")
         self.reply(404, {"error": "not_found"})
 
     def approved(self):
@@ -574,7 +705,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.reply(200, {"approve": args.approve})
             if what == "reset":
                 args.approve = default_approve
-                conversations.clear(); runs.clear(); queued.clear(); suggestions.clear()
+                conversations.clear(); runs.clear(); queued.clear(); suggestions.clear(); tts_log.clear(); voice_bytes[0] = 0
                 if data.get("seed", True):
                     seed()
                 broadcast({"type": "conversations"})
@@ -640,6 +771,52 @@ class Handler(http.server.BaseHTTPRequestHandler):
             else:
                 return self.reply(404, {"error": "unknown_action"})
         self.reply(200, {"ok": True})
+
+    def voice_socket(self, continuous):
+        """Fake transcription: counts the PCM it receives and 'hears' a scripted text. Dictation: partials while audio
+        arrives, final on 'stop'. Continuous: a phrase every ~1.5 s of audio (32 KB/s at 16 kHz mono PCM16)."""
+        s = self.session()
+        if not s or s.status != "approved":
+            return self.reply(403, "Forbidden", "text/plain")
+        key = self.headers.get("Sec-WebSocket-Key", "")
+        accept = base64.b64encode(hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
+        self.send_response(101)
+        self.send_header("Upgrade", "websocket")
+        self.send_header("Connection", "Upgrade")
+        self.send_header("Sec-WebSocket-Accept", accept)
+        self.end_headers()
+        self.wfile.flush()
+        ws = WS(self.connection)
+        ws.send(json.dumps({"type": "ready", "engine": "Claude (mock)"}))
+        words = "hola esto es una prueba de voz".split()
+        got, said, phrase_n = 0, 0, 0
+        try:
+            while not ws.closed:
+                op, data = ws.recv()
+                if op == 8:
+                    break
+                if op == 2:
+                    got += len(data)
+                    voice_bytes[0] += len(data)
+                    n = min(len(words), got // 9600 + 1)  # a word every 0.3 s of audio
+                    if n > said:
+                        said = n
+                        ws.send(json.dumps({"type": "partial", "text": " ".join(words[:said])}))
+                    if continuous and got >= 48000:
+                        phrase_n += 1
+                        ws.send(json.dumps({"type": "phrase", "text": f"frase de voz {phrase_n}"}))
+                        got, said = 0, 0
+                if op == 1 and data == b"stop":
+                    ws.send(json.dumps({"type": "final", "text": " ".join(words[:max(said, 1)]) + "."}))
+                    break
+        except (ConnectionError, OSError):
+            pass
+        finally:
+            try:
+                ws.sock.shutdown(2)
+            except OSError:
+                pass
+            self.close_connection = True
 
     def static(self, name):
         path = os.path.normpath(os.path.join(WEB, name))

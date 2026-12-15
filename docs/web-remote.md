@@ -1,6 +1,8 @@
 # Interfaz web: control remoto del móvil
 
-Estado: fase 1 hecha (servidor, aprobación, conversaciones y chat en directo). Pendiente: voz (fase 2) y ajustes (fase 3).
+Estado: fases 1-3 hechas (servidor, aprobación, chat en directo, voz y ajustes). Sin probar todavía con la voz real del móvil desde un navegador: el mock la simula.
+
+Voz: `WebVoice` (`/ws/voice` recibe PCM y transcribe con `CloudDictation(external = …)`, `?continuous=1` parte en frases con `VoiceInput.endOfPhrase`; `/api/tts` devuelve WAV de `synthesizeToFile` con un motor TTS propio). Ajustes: `WebSettings` (ajustes como secciones de campos tipados, memoria, rutinas y herramientas; las cuentas solo se ven, se conectan en el móvil). Página: `assets/web/extras.js`.
 
 Código: `web/` (`WebRemote` estado, sesiones y apagado; `MiniHttpServer` HTTP/WebSocket propio, sin dependencias; `WebTls` certificado en el Android Keystore; `WebApi` endpoints y eventos; `WebApprovals` aviso Permitir/Rechazar; `WebRemoteService` servicio en primer plano), la página en `assets/web/` y la tarjeta `ui/home/WebRemoteCard`. Puertos: HTTP 8080, HTTPS 8443.
 

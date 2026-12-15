@@ -90,7 +90,9 @@ class Browser:
         self.profile = tempfile.mkdtemp(prefix="chrome-e2e-")
         self.proc = subprocess.Popen(
             ["chromium", "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--no-zygote",
-             "--no-first-run", "--remote-debugging-port=0", f"--user-data-dir={self.profile}", f"--window-size={width},{height}",
+             "--no-first-run", "--remote-debugging-port=0",
+             # A fake microphone (a tone) granted without asking, and audio that may play without a click.
+             "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required", f"--user-data-dir={self.profile}", f"--window-size={width},{height}",
              "about:blank"],
             env=CHROME_ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         port_file = os.path.join(self.profile, "DevToolsActivePort")
@@ -437,6 +439,108 @@ def test_no_js_errors(b):
         open_conv(b, t)
     errs = b.console_errors()
     assert not errs, errs
+
+
+def test_dictation(b):
+    open_app(b)
+    open_conv(b, "Markdown variado")
+    b.type("#input", "antes:")
+    b.click("#mic")
+    b.wait("document.getElementById('mic').classList.contains('active')", 6, "mic active")
+    b.wait("document.getElementById('input').value.includes('hola esto')", 8, "partial transcript in the box")
+    assert b.js("document.getElementById('input').value").startswith("antes: "), b.js("document.getElementById('input').value")
+    b.click("#mic")
+    b.wait("!document.getElementById('mic').classList.contains('active') && document.getElementById('input').value.endsWith('.')", 6, "final transcript")
+    assert mock("/mock/state")["voiceBytes"] > 3_000, "no audio reached the server"
+
+
+def test_conversation_mode(b):
+    open_app(b)
+    new_chat_and_send(b, "hola")
+    idle(b)
+    b.click("#talk")
+    b.wait("document.getElementById('talk').classList.contains('active')", 6, "conversation mode on")
+    # The mock 'hears' a phrase every 1.5 s of audio: it is sent, answered and read aloud.
+    b.wait("[...document.querySelectorAll('.msg.user .bubble')].some(x => x.innerText.includes('frase de voz'))", 10, "spoken phrase sent")
+    end = time.time() + 15
+    while time.time() < end and not mock("/mock/state")["tts"]:
+        time.sleep(0.3)
+    spoken = mock("/mock/state")["tts"]
+    assert spoken and any("respuesta simulada" in t or "Has dicho" in t for t in spoken), spoken
+    b.click("#talk")
+    b.wait("!document.getElementById('talk').classList.contains('active') && document.getElementById('voice-bar').classList.contains('hidden')", 4, "mode off")
+
+
+def test_read_aloud_button(b):
+    open_app(b)
+    open_conv(b, "Markdown variado")
+    b.wait("!!document.querySelector('.msg.assistant .speak')", what="speak button")
+    b.click(".msg.assistant .speak")
+    end = time.time() + 6
+    while time.time() < end and not mock("/mock/state")["tts"]:
+        time.sleep(0.2)
+    spoken = mock("/mock/state")["tts"]
+    assert spoken and "Resumen" in spoken[0], spoken
+
+
+def test_settings_general(b):
+    open_app(b)
+    b.click("#open-settings")
+    b.wait("document.getElementById('main').classList.contains('in-settings') && document.querySelectorAll('.field').length > 5", what="settings shown")
+    b.js("(() => { const e = document.querySelector('[data-key=yoloMode]'); e.checked = true; e.dispatchEvent(new Event('input')) })()")
+    b.js("(() => { const e = document.querySelector('[data-key=reasoning]'); e.value = 'HIGH'; e.dispatchEvent(new Event('input')) })()")
+    b.js("(() => { const e = document.querySelector('[data-key=userName]'); e.value = 'Otro'; e.dispatchEvent(new Event('change')) })()")
+    end = time.time() + 4
+    while time.time() < end:
+        s = mock("/mock/state")["settings"]
+        if s["yoloMode"] is True and s["reasoning"] == "HIGH" and s["userName"] == "Otro":
+            break
+        time.sleep(0.2)
+    assert s["yoloMode"] is True and s["reasoning"] == "HIGH" and s["userName"] == "Otro", s
+    assert "conectada" in b.text("#set-body")
+    b.click("#set-back")
+    b.wait("!document.getElementById('main').classList.contains('in-settings')", what="back to chat")
+
+
+def test_settings_memory(b):
+    open_app(b)
+    b.click("#open-settings")
+    b.click_text(".tab", "Memoria")
+    b.wait("document.getElementById('set-body').innerText.includes('Las Palmas')", what="memory list")
+    b.type("#mem-new", "Le gusta el café")
+    b.click("#mem-add")
+    b.wait("document.getElementById('set-body').innerText.includes('Le gusta el café')", what="memory added")
+    b.js("window.confirm = () => true")
+    b.js("[...document.querySelectorAll('#set-body .row')].find(r => r.innerText.includes('Las Palmas')).querySelector('[data-a=delete]').click()")
+    b.wait("!document.getElementById('set-body').innerText.includes('Las Palmas')", what="memory deleted")
+
+
+def test_settings_routines(b):
+    open_app(b)
+    b.click("#open-settings")
+    b.click_text(".tab", "Rutinas")
+    b.wait("document.getElementById('set-body').innerText.includes('Resumen matinal')", what="routine list")
+    b.click("#rt-new")
+    b.js("const f = document.querySelector('#set-body form'); f.name.value = 'Regar'; f.prompt.value = 'Recuérdame regar'; f.time.value = '19:30'; f.d6.checked = true")
+    b.js("document.querySelector('#set-body form').requestSubmit()")
+    b.wait("document.getElementById('set-body').innerText.includes('Regar') && document.getElementById('set-body').innerText.includes('S a las 19:30')", what="routine saved")
+    b.js("[...document.querySelectorAll('#set-body .card')].find(c => c.innerText.includes('Resumen matinal')).querySelector('[data-a=run]').click()")
+    b.wait("!document.getElementById('main').classList.contains('in-settings') && document.getElementById('chat-title').innerText === 'Resumen matinal'", 6, "run opens the conversation")
+
+
+def test_settings_tools(b):
+    open_app(b)
+    b.click("#open-settings")
+    b.click_text(".tab", "Herramientas")
+    b.wait("!!document.querySelector('[data-tool=send_sms]')", what="tools list")
+    b.js("(() => { const e = document.querySelector('[data-tool=send_sms]'); e.checked = false; e.dispatchEvent(new Event('change')) })()")
+    b.js("(() => { const e = document.querySelector('[data-always=send_sms]'); e.checked = true; e.dispatchEvent(new Event('change')) })()")
+    time.sleep(0.6)
+    b.go(MOCK + "/#ajustes")
+    b.wait("document.getElementById('main').classList.contains('in-settings')", what="#ajustes opens settings")
+    b.click_text(".tab", "Herramientas")
+    b.wait("document.querySelector('[data-tool=send_sms]') && !document.querySelector('[data-tool=send_sms]').checked && document.querySelector('[data-always=send_sms]').checked",
+           what="tool changes kept")
 
 
 TESTS = [v for k, v in list(globals().items()) if k.startswith("test_")]
