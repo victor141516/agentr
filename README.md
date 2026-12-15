@@ -23,17 +23,15 @@ Assistants answer questions. Agentr uses the phone: it opens apps, reads the scr
 - 🔑 Your own accounts. Claude, ChatGPT or Gemini subscriptions, or API keys. Tokens stay encrypted on the phone.
 - 🎙️ Conversation mode. Talk to it hands free; it answers aloud as it writes, and stops when you talk over it.
 - 🫧 Floating bubble. Follow what it does over other apps, and reply by voice from there.
-- 🖥️ Web remote. Use it from any browser on your network; the phone does all the work.
+- 🖥️ Web remote. Use it from a browser on your network; the phone still does all the work ([docs](docs/web-remote.md)).
 - ⏰ Routines. Scheduled tasks that run on their own, even with the phone locked.
 - 🧠 Memory, task lists and suggested replies, so long jobs stay on track.
 
 ## How It Looks
 
-![The web remote: conversations on the left, a chat with tool calls and a screenshot](assets/web-remote.png)
-
-## Web Remote
-
-Tap the computer icon on the home screen and open the address it shows (`https://PHONE_IP:8443`, or `http://…:8080` without microphone). Approve the browser on the phone. Chats, voice and settings work from the browser, but every request, model call and transcription stays on the phone. It turns itself off 15 seconds after the last browser leaves. Design: [docs/web-remote.md](docs/web-remote.md).
+<p align="center">
+  <img src="assets/phone-chat.png" alt="A chat in Agentr: it checks the battery and sets an alarm with two tool calls" width="420">
+</p>
 
 ## Build
 
