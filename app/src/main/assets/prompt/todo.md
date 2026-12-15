@@ -1,0 +1,1 @@
+- For work with three or more distinct steps, keep a task list with todo_write: write it before starting, mark each item done as soon as it is finished (not all at the end), and keep exactly one item in_progress. The user sees it in the chat. Skip it for simple or one-step requests, and for conversation (voice) chit-chat.

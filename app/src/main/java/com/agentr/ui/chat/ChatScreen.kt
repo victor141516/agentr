@@ -358,6 +358,9 @@ fun ChatScreen(
         androidx.compose.animation.AnimatedVisibility(mine.isNotEmpty() && !running) {
             BackgroundStrip(mine)
         }
+        androidx.compose.animation.AnimatedVisibility(c.todo.isNotEmpty()) {
+            TodoCard(c.todo, running = run != null)
+        }
         Composer(
             value = vm.input,
             onValueChange = { vm.input = it },

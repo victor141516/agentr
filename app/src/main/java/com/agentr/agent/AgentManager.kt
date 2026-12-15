@@ -204,7 +204,9 @@ class AgentManager(private val graph: AppGraph) {
                 val title = if (c.messages.none { it.role == Role.USER } && graph.settings.current.autoTitle && c.title == DEFAULT_TITLE) {
                     autoTitle(text, images.isNotEmpty())
                 } else c.title
-                c.copy(messages = c.messages + message, title = title)
+                // A finished task list closes by itself when the user writes again.
+                val todo = if (c.todo.isNotEmpty() && c.todo.all { it.status == com.agentr.core.model.TodoStatus.DONE }) emptyList() else c.todo
+                c.copy(messages = c.messages + message, title = title, todo = todo)
             }
         }
     }
@@ -369,9 +371,12 @@ class AgentManager(private val graph: AppGraph) {
                 fun request() = LlmRequest(
                     model = model,
                     system = SystemPrompt.build(graph, settings, tools, workDir, project, globalSkills),
-                    messages = voiceReminder(
+                    messages = todoReminder(
                         id,
-                        ContextView.build(graph.conversations.get(id) ?: throw CancellationException("Conversación eliminada"), activeMethod),
+                        voiceReminder(
+                            id,
+                            ContextView.build(graph.conversations.get(id) ?: throw CancellationException("Conversación eliminada"), activeMethod),
+                        ),
                     ),
                     tools = tools.map { ToolSpec(it.name, it.description, it.parameters) },
                     reasoning = graph.models.effectiveReasoning(activeMethod, model, settings.reasoning),
@@ -441,6 +446,22 @@ class AgentManager(private val graph: AppGraph) {
      * reminder appended to that message, in the request only: the system prompt is long and the rule to open with a
      * spoken sentence gets lost there, while the end of the last message is what the model weighs most.
      */
+    /**
+     * The conversation's task list, if any, appended to the last message of the request (not stored): the model sees
+     * its current state at the end of every request, where it weighs most, without touching the cached prefix.
+     */
+    private fun todoReminder(conversationId: String, messages: List<ChatMessage>): List<ChatMessage> {
+        val items = graph.conversations.get(conversationId)?.todo.orEmpty()
+        if (items.isEmpty()) return messages
+        val last = messages.lastOrNull() ?: return messages
+        val text = SystemPrompt.todoReminder(graph, items)
+        return if (last.role == Role.TOOL) {
+            // Tool results go to the APIs as tool outputs: add it to the last one.
+            val lastResult = last.parts.filterIsInstance<Part.ToolResult>().lastOrNull() ?: return messages
+            messages.dropLast(1) + last.copy(parts = last.parts.map { if (it === lastResult) lastResult.copy(content = lastResult.content + "\n\n" + text) else it })
+        } else messages.dropLast(1) + last.copy(parts = last.parts + Part.Text("\n\n" + text))
+    }
+
     private fun voiceReminder(conversationId: String, messages: List<ChatMessage>): List<ChatMessage> {
         if (com.agentr.voice.ConversationMode.activeConversationId != conversationId) return messages
         val last = messages.lastOrNull()?.takeIf { it.role == Role.USER } ?: return messages

@@ -26,7 +26,19 @@ data class Conversation(
     val workingDirectory: String? = null,
     /** Unsent text in the chat's message box, kept across leaving the chat and restarting the app. */
     val inputDraft: String = "",
+    /** The agent's task list for the current work (todo_write); empty = no list. */
+    val todo: List<TodoItem> = emptyList(),
 )
+
+@Serializable
+enum class TodoStatus {
+    @SerialName("pending") PENDING,
+    @SerialName("in_progress") IN_PROGRESS,
+    @SerialName("done") DONE,
+}
+
+@Serializable
+data class TodoItem(val text: String, val status: TodoStatus = TodoStatus.PENDING)
 
 /** SUMMARY messages mark a compaction point: requests replace everything before them with the summary. */
 @Serializable

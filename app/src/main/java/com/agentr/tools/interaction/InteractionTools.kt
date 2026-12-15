@@ -11,7 +11,7 @@ import com.agentr.tools.str
 import com.agentr.tools.strList
 import kotlinx.serialization.json.JsonObject
 
-fun interactionTools(): List<AgentTool> = listOf(AskUserTool)
+fun interactionTools(): List<AgentTool> = listOf(AskUserTool, todoWrite)
 
 /** Asks the user to pick one of several options, shown as buttons in the chat, the floating bubble and the notification. */
 object AskUserTool : AgentTool {

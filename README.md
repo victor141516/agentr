@@ -5,7 +5,7 @@ AI agent for Android (OpenClaw style) that chats with you and operates the phone
 ## What it does
 
 - **Multiple conversations** in parallel: each one can answer with text and take actions; the agent keeps working in the background (foreground service) while it operates other apps.
-- **82 tools** grouped by category (turned on/off in Settings › Tools):
+- **83 tools** grouped by category (turned on/off in Settings › Tools):
   - **Screen control**: `read_screen` (accessibility tree with ids), `take_screenshot` (with numbered *set-of-marks* boxes), `ocr_screen` (ML Kit), `tap`/`long_press`/`double_tap`, `type_text`, `swipe`, `scroll`, `press_key`, `wait`, `find_elements`. Works with the accessibility service or with Shizuku/root (`uiautomator`, `input`, `screencap`).
   - **Apps and intents**: list/open apps, `start_intent`, `open_url`, settings pages, share, uninstall.
   - **Communication**: calls, SMS (send/read), contacts, call log, email, WhatsApp.
@@ -15,7 +15,7 @@ AI agent for Android (OpenClaw style) that chats with you and operates the phone
   - **Notifications**: show its own (`notify`), read, dismiss, open, **reply** (RemoteInput) and press actions.
   - **Media**: playback control, now playing, text to speech, recent photos, view images.
   - **Web**: `fetch_url`, `web_search`, `download_file`. **Shell** (Shizuku/root). Persistent **memory**.
-  - **Interaction**: `ask_user` asks a question with 2–8 options shown as buttons in the chat, in the floating bubble and (up to 3) in the notification; optionally it accepts another typed or dictated answer. The agent waits with no time limit until you answer.
+  - **Interaction**: `ask_user` asks a question with 2–8 options shown as buttons in the chat, in the floating bubble and (up to 3) in the notification; optionally it accepts another typed or dictated answer. The agent waits with no time limit until you answer. `todo_write` keeps a task list for multi-step work: shown above the message box (current task, spinner and a thin progress bar; tap to see every item) and sent back to the model at the end of every request.
   - **Conversations**: `list_conversations`, `search_conversations` (case and accent insensitive, with snippets), `read_conversation` (paginated transcript, with or without tools), `rename_conversation` and `delete_conversation` (asks for confirmation).
 - **Automatic context compaction**: using each response's `inputTokens` and the model's window (catalog, or 200k Claude / 400k GPT-5 / 128k by default), once the threshold is exceeded (75 % by default) it first shortens old tool results (all but those of the last 3 steps) and, if that is not enough, summarizes everything before the last user message (Codex native compaction when available; otherwise a structured summary by the same model). If the API answers "context exceeded", it compacts as an emergency and retries once. The chat shows an expandable "Context summarized" divider and the full history; "Compact now" menu and settings in Settings › Model.
 - **Efficient strategy**: the system prompt favours direct tools → intents/deep links → accessibility tree → screenshots/OCR only when needed.

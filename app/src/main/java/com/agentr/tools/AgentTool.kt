@@ -118,6 +118,13 @@ class SchemaBuilder {
             put("items", buildJsonObject { put("type", "string") })
         })
 
+    /** Array of objects, each with the properties declared in [item]. */
+    fun objectArray(name: String, description: String, required: Boolean = false, item: SchemaBuilder.() -> Unit) =
+        add(name, required, buildJsonObject {
+            put("type", "array"); put("description", description)
+            put("items", SchemaBuilder().apply(item).build())
+        })
+
     /** Free-form object (e.g. intent extras). */
     fun obj(name: String, description: String, required: Boolean = false) =
         add(name, required, buildJsonObject { put("type", "object"); put("description", description) })

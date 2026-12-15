@@ -43,6 +43,7 @@ object SystemPrompt {
             "screen" to (ToolCategory.SCREEN in categories),
             "yolo" to settings.yoloMode,
             "askUser" to tools.any { it.name == AskUserTool.NAME },
+            "todo" to tools.any { it.name == com.agentr.tools.interaction.TODO_TOOL },
             "capabilities" to capabilities(graph, settings),
             "memoryEnabled" to settings.memoryEnabled,
             "memories" to if (memories.isEmpty()) "(empty)" else memories.joinToString("\n") { "- [${it.id}] ${it.text}" },
@@ -62,6 +63,16 @@ object SystemPrompt {
     }
 
     /** Reminder appended to the user's last message in voice mode (request only). */
+    /** The task list as a reminder after the last message (empty list: no reminder). */
+    fun todoReminder(graph: AppGraph, items: List<com.agentr.core.model.TodoItem>): String = PromptTemplates.render(
+        graph.app, "todo_reminder",
+        mapOf(
+            "done" to items.count { it.status == com.agentr.core.model.TodoStatus.DONE },
+            "total" to items.size,
+            "items" to com.agentr.tools.interaction.renderTodo(items),
+        ),
+    )
+
     fun voiceReminder(graph: AppGraph): String = PromptTemplates.render(graph.app, "voice_reminder", emptyMap())
 
     private fun capabilities(graph: AppGraph, settings: AppSettings): String {

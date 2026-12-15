@@ -119,5 +119,5 @@ Objetivo: que el agente pueda "entregar" un archivo al usuario y que este lo abr
 
 ## Próximas (pendientes de hablar)
 
-- [ ] **Lista de tareas del agente (to-do)**: tools para crear la lista, añadir, marcar/desmarcar como completado, borrar elementos y cerrarla. Si existe, se manda siempre al modelo (hechos y pendientes); el prompt le dice que la use cuando le parezca útil; se muestra en el chat como parte de la conversación.
+- [x] **Lista de tareas del agente (to-do)**: tools para crear la lista, añadir, marcar/desmarcar como completado, borrar elementos y cerrarla. Si existe, se manda siempre al modelo (hechos y pendientes); el prompt le dice que la use cuando le parezca útil; se muestra en el chat como parte de la conversación.
 - [ ] **Otros proveedores de voz (TTS)**: investigar alternativas al motor de Android, conectándolas en `voice/ReadAloud`. Solo investigación por ahora.

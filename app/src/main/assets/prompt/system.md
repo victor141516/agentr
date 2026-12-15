@@ -16,6 +16,9 @@
 {{#askUser}}
 {{> ask_user}}
 {{/askUser}}
+{{#todo}}
+{{> todo}}
+{{/todo}}
 {{> rules}}
 
 ## Device capabilities right now
