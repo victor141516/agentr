@@ -38,6 +38,31 @@ object AudioRoute {
     }
 
     /**
+     * Call-like audio for the conversation mode: the phone goes into communication mode and the agent's voice is
+     * played as call audio, so the platform echo canceller (which uses the call path as its reference) can remove it
+     * from the microphone. The earpiece is swapped for the loudspeaker; headsets keep their own route.
+     */
+    fun enterCall(context: Context) {
+        val am = context.getSystemService(AudioManager::class.java)
+        am.mode = AudioManager.MODE_IN_COMMUNICATION
+        val current = am.communicationDevice
+        if (current == null || current.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE) {
+            am.availableCommunicationDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+                ?.let { am.setCommunicationDevice(it) }
+        }
+        ReadAloud.callAudio = true
+        VoiceTrace.mark("call_audio", "modo comunicación, salida: ${am.communicationDevice?.productName} (tipo ${am.communicationDevice?.type})")
+    }
+
+    /** Undoes [enterCall]. */
+    fun exitCall(context: Context) {
+        val am = context.getSystemService(AudioManager::class.java)
+        ReadAloud.callAudio = false
+        am.clearCommunicationDevice()
+        am.mode = AudioManager.MODE_NORMAL
+    }
+
+    /**
      * True when the microphone may hear the agent's voice: external speakers, and also the phone's own loudspeaker,
      * since the platform echo canceller does not reliably remove text-to-speech played on the media path.
      */

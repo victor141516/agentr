@@ -87,6 +87,7 @@ object ConversationMode {
 
     private var job: Job? = null
     private var mic: VoiceInput.Session? = null
+    private var appContext: Context? = null
 
     fun isActive(conversationId: String) = _state.value?.conversationId == conversationId
     val activeConversationId: String? get() = _state.value?.conversationId
@@ -100,6 +101,8 @@ object ConversationMode {
         val engine = pickEngine(graph)
         _state.value = State(conversationId, Phase.LISTENING, engine = engine.label)
         ConversationService.start(context)
+        appContext = context.applicationContext
+        AudioRoute.enterCall(context.applicationContext)
         val session = VoiceInput.startContinuous(context.applicationContext, graph, engine)
         mic = session
         job = graph.scope.launch {
@@ -136,6 +139,8 @@ object ConversationMode {
 
     private fun finish(reason: String?) {
         ReadAloud.stop()
+        appContext?.let(AudioRoute::exitCall)
+        appContext = null
         mic?.let(VoiceInput::cancel)
         mic = null
         usingScreen.value = false

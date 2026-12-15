@@ -41,6 +41,18 @@ object ReadAloud {
     }
 
     private const val ECHO_WINDOW_MS = 90_000L
+
+    /** Conversation mode: play the voice as call audio, so the echo canceller can remove it from the microphone. */
+    @Volatile var callAudio = false
+
+    private fun applyAttributes(engine: TextToSpeech) {
+        engine.setAudioAttributes(
+            android.media.AudioAttributes.Builder()
+                .setUsage(if (callAudio) android.media.AudioAttributes.USAGE_VOICE_COMMUNICATION else android.media.AudioAttributes.USAGE_ASSISTANT)
+                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build(),
+        )
+    }
     @Volatile private var lastUtterance: String? = null
     @Volatile private var lastDone: String? = null
     private val _voiceBusy = MutableStateFlow(false)
@@ -92,6 +104,7 @@ object ReadAloud {
         if (chunks.isEmpty()) return true
         remember(chunks.joinToString(" "))
         engine.stop()
+        applyAttributes(engine)
         val voice = runCatching { engine.voices.orEmpty() }.getOrDefault(emptySet())
             .firstOrNull { it.name == voiceName && "notInstalled" !in it.features.orEmpty() }
         when {
@@ -144,6 +157,7 @@ object ReadAloud {
             .firstOrNull { it.name == voiceName && "notInstalled" !in it.features.orEmpty() }
         if (voice != null) engine.voice = voice else engine.language = Locale("es", "ES")
         engine.setSpeechRate(ratePercent.coerceIn(50, 250) / 100f)
+        applyAttributes(engine)
         stream = Stream(key)
         lastUtterance = null
         _speaking.value = key
