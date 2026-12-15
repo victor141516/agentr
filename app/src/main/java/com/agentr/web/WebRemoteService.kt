@@ -18,9 +18,22 @@ import kotlinx.coroutines.launch
 /** Keeps the app alive while the web remote is on, with a notification to see it and turn it off. */
 class WebRemoteService : LifecycleService() {
 
+    /** While the web access is on the phone must keep serving with the screen off: CPU awake, wifi at full power. */
+    private var cpuLock: android.os.PowerManager.WakeLock? = null
+    private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
+
     override fun onCreate() {
         super.onCreate()
         startForeground(ID, build(WebRemote.state.value), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        cpuLock = getSystemService(android.os.PowerManager::class.java)
+            .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "agentr:web-remote")
+            .apply { setReferenceCounted(false); acquire(MAX_LOCK_MS) }
+        wifiLock = runCatching {
+            @Suppress("DEPRECATION")
+            getSystemService(android.net.wifi.WifiManager::class.java)
+                .createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "agentr:web-remote")
+                .apply { setReferenceCounted(false); acquire() }
+        }.getOrNull()
         lifecycleScope.launch {
             WebRemote.state.collectLatest { s ->
                 if (s == null) {
@@ -31,6 +44,12 @@ class WebRemoteService : LifecycleService() {
                 }
             }
         }
+    }
+
+    override fun onDestroy() {
+        runCatching { cpuLock?.takeIf { it.isHeld }?.release() }
+        runCatching { wifiLock?.takeIf { it.isHeld }?.release() }
+        super.onDestroy()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -71,6 +90,8 @@ class WebRemoteService : LifecycleService() {
 
     companion object {
         private const val ID = 4310
+        /** Safety cap: the lock is released by onDestroy, this only guards against a leak. */
+        private const val MAX_LOCK_MS = 12 * 60 * 60 * 1000L
         private const val ACTION_STOP = "com.agentr.WEB_STOP"
 
         fun start(context: Context) {
