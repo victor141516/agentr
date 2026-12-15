@@ -123,6 +123,8 @@ object ReadAloud {
     /** The open streamed reading: what of the text was already queued, and how many utterances so far. */
     private class Stream(val key: String) {
         var consumed = 0
+        /** The text already queued: a new version that does not start with it is not the same reply growing. */
+        var queuedText = ""
         var utterances = 0
         var finished = false
     }
@@ -151,18 +153,19 @@ object ReadAloud {
      */
     fun feedStream(key: String, markdown: String, settled: Int = 0) {
         val s = stream?.takeIf { it.key == key } ?: return
-        if (markdown.length < s.consumed) return
+        if (markdown.length < s.consumed || !markdown.startsWith(s.queuedText)) return
         val ready = maxOf(SpeechText.completedPrefix(markdown, s.consumed), settled.coerceAtMost(markdown.length))
         if (ready > s.consumed) {
             queue(s, markdown.substring(s.consumed, ready))
             s.consumed = ready
+            s.queuedText = markdown.substring(0, ready)
         }
     }
 
     /** No more text for [key]: reads what is left and marks the end, so [speaking] clears when the voice finishes. */
     fun endStream(key: String, markdown: String) {
         val s = stream?.takeIf { it.key == key } ?: return
-        if (markdown.length > s.consumed) queue(s, markdown.substring(s.consumed))
+        if (markdown.length > s.consumed && markdown.startsWith(s.queuedText)) queue(s, markdown.substring(s.consumed))
         s.consumed = markdown.length
         s.finished = true
         stream = null

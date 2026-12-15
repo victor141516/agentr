@@ -282,7 +282,9 @@ object ConversationMode {
                     val segment = if (before.isEmpty()) 0 else before.length + 2
                     val userCount = turnMessages.count { it.role == Role.USER }
                     // Saved messages are final: their last sentence is read even without anything after it.
-                    val text = if (draft.isNotEmpty() && done.lastOrNull() != draft) {
+                    // The saved message can arrive while the draft still lags a few characters behind it: then the
+                    // draft is that same message, not new text (appending it would read the reply twice).
+                    val text = if (draft.isNotEmpty() && done.lastOrNull()?.startsWith(draft) != true) {
                         if (doneText.isEmpty()) draft else "$doneText\n\n$draft"
                     } else doneText
                     Reply(text, doneText.length, userCount, segment)
