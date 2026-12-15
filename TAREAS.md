@@ -120,16 +120,5 @@ Objetivo: que el agente pueda "entregar" un archivo al usuario y que este lo abr
 ## Próximas (pendientes de hablar)
 
 - [x] **Lista de tareas del agente (to-do)**: tools para crear la lista, añadir, marcar/desmarcar como completado, borrar elementos y cerrarla. Si existe, se manda siempre al modelo (hechos y pendientes); el prompt le dice que la use cuando le parezca útil; se muestra en el chat como parte de la conversación.
-- [ ] **Interfaz web (control remoto del móvil)**: servidor web dentro de la app; desde un navegador de otro equipo se usa Agentr igual que en el móvil.
-  - **Solo control remoto**: todo lo procesa el móvil (agente, modelos, herramientas, transcripción, voz). El navegador solo habla con el móvil; nunca llama a APIs de IA ni a otros servicios. Las claves no salen del móvil.
-  - **Redes**: escucha en todas las interfaces (wifi de casa, Tailscale, cualquier otra); nada específico de Tailscale.
-  - **HTTP y HTTPS** a la vez. HTTPS con certificado autofirmado generado en el móvil (el navegador avisa la primera vez y se acepta a mano). Por HTTP el navegador no deja usar el micrófono: funciona todo menos la voz.
-  - **Encendido**: botón en la pantalla principal de la app. Si nadie se conecta en 15 s, se apaga solo. Servicio en primer plano mientras está encendido.
-  - **Aprobación en el móvil**: cada navegador nuevo que se conecta provoca un aviso en el móvil («Alguien quiere conectarse desde IP») con Permitir / Rechazar; hasta entonces el navegador ve «Esperando aprobación en el móvil». Sesión por cookie: recargar o reconectar no vuelve a pedir aprobación.
-  - **Varias conexiones a la vez**, cada una aprobada por separado. Que dos agentes se pisen en la pantalla se acepta (ya pasa con dos conversaciones en el móvil).
-  - **En el móvil**: se ve quién está conectado (IP, desde cuándo) y se puede desconectar a cada uno o apagar el servidor.
-  - **Qué se ve en la web**: lo mismo que en la app (lista de conversaciones, chat en directo con herramientas, lista de tareas, sugerencias, preguntas con botones, aprobaciones, ajustes…), con un estilo tipo Claude Code. Web estática servida por la app, sin internet. Web y app comparten el mismo agente: lo que se escribe en una aparece en la otra al momento.
-  - **Voz**: dictado y modo conversación desde el navegador. El navegador graba (con su cancelación de eco) y manda el audio PCM al móvil por WebSocket; el móvil transcribe con el mismo motor. La respuesta hablada la genera el móvil frase a frase y el navegador solo la reproduce.
-  - **Fases**: 1) servidor, HTTPS, aprobación, conversaciones y chat completo en directo; 2) voz; 3) ajustes y resto de pantallas.
-  - Por decidir: cuándo se apaga si se desconecta el último navegador (¿a los pocos minutos?).
+- [ ] **Interfaz web (control remoto del móvil)**: diseño completo en [docs/web-remote.md](docs/web-remote.md).
 - [ ] **Otros proveedores de voz (TTS)**: investigar alternativas al motor de Android, conectándolas en `voice/ReadAloud`. Solo investigación por ahora.
