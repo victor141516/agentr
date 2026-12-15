@@ -109,7 +109,8 @@ fun AssistantOverlay(
                 .padding(start = 28.dp, end = 28.dp, bottom = 28.dp)
                 .clickable(remember { MutableInteractionSource() }, indication = null) {},
         ) {
-            val partial = state?.partial.orEmpty()
+            // What the user is saying now, or else their last message of this turn.
+            val partial = state?.heard?.takeIf { it.isNotBlank() } ?: state?.said.orEmpty()
             val reply = state?.reply.orEmpty()
             if (phase != ConversationMode.Phase.LISTENING && reply.isNotBlank()) {
                 // What the user said, small, and the reply as it arrives, large and scrollable.
@@ -138,7 +139,6 @@ fun AssistantOverlay(
                 )
             } else AnimatedContent(
                 targetState = when {
-                    !state?.overheard.isNullOrBlank() -> state!!.overheard
                     partial.isNotBlank() -> partial
                     phase == ConversationMode.Phase.THINKING -> "Pensando…"
                     phase == ConversationMode.Phase.SPEAKING -> "Respondiendo…"

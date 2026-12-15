@@ -25,7 +25,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 import com.agentr.core.settings.VoiceEngine
-import com.agentr.voice.CloudDictation
+import com.agentr.voice.VoiceInput
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 
@@ -110,7 +110,7 @@ class ChatViewModel(private val graph: AppGraph, val conversationId: String) : V
     // ---- Live dictation with a cloud engine (Claude / Codex): the text streams into the composer ----
 
     /** The capture in progress, or null. */
-    var dictation by mutableStateOf<CloudDictation?>(null)
+    var dictation by mutableStateOf<VoiceInput.Session?>(null)
         private set
 
     /** Message for the user when a dictation fails; the screen shows it once and clears it. */
@@ -124,14 +124,19 @@ class ChatViewModel(private val graph: AppGraph, val conversationId: String) : V
 
     fun startDictation(engine: VoiceEngine) {
         if (dictation != null) return
-        val capture = CloudDictation(graph, engine)
+        // The conversation mode owns the microphone: dictation would take it away.
+        if (VoiceInput.active.value?.owner == VoiceInput.Owner.CONVERSATION) {
+            dictationError = "El modo conversación está usando el micrófono."
+            return
+        }
+        val capture = VoiceInput.startDictation(graph, engine)
         dictation = capture
         dictationBase = input.text
         sendAfterDictation = false
         dictationJob = viewModelScope.launch {
-            val live = launch { capture.partial.collect(::showDictation) }
+            val live = launch { capture.text.collect(::showDictation) }
             try {
-                val text = capture.run()
+                val text = capture.await()
                 live.cancel()
                 showDictation(text)
                 if (text.isBlank()) dictationError = "No he oído nada."
@@ -163,7 +168,8 @@ class ChatViewModel(private val graph: AppGraph, val conversationId: String) : V
 
     /** Discards the dictation and restores the composer. */
     fun cancelDictation() {
-        if (dictation == null) return
+        val capture = dictation ?: return
+        VoiceInput.cancel(capture)
         dictationJob?.cancel()
         dictation = null
         input = TextFieldValue(dictationBase, TextRange(dictationBase.length))

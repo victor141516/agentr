@@ -66,6 +66,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.draw.scale
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.agentr.voice.CloudDictation
+import com.agentr.voice.VoiceInput
 import com.agentr.voice.ConversationMode
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -88,7 +89,7 @@ fun Composer(
     onOpenAttachment: (Uri) -> Unit,
     onVoice: () -> Unit,
     /** Cloud dictation in progress: its transcript streams into [value]. */
-    dictation: CloudDictation?,
+    dictation: VoiceInput.Session?,
     onFinishDictation: () -> Unit,
     onCancelDictation: () -> Unit,
     onSend: () -> Unit,
@@ -145,12 +146,8 @@ fun Composer(
                         .padding(horizontal = 4.dp, vertical = 12.dp),
                 ) {
                     val phase = dictation?.phase?.collectAsStateWithLifecycle()?.value
-                    // While listening: what the user says; while the agent works: what they say meanwhile (queued).
-                    val listeningText = when (conversation?.phase) {
-                        ConversationMode.Phase.LISTENING -> conversation.partial
-                        null -> ""
-                        else -> conversation.overheard
-                    }
+                    // Conversation mode: what the user is saying right now, in any phase.
+                    val listeningText = conversation?.heard.orEmpty()
                     val shown = if (conversation != null) TextFieldValue(listeningText, TextRange(listeningText.length)) else value
                     if (shown.text.isEmpty()) {
                         Text(
@@ -286,7 +283,7 @@ private fun ConversationButton(state: ConversationMode.State, onEnd: () -> Unit)
 
 /** Stop button pulsing with the microphone level: ends the dictation and leaves the text in the composer. */
 @Composable
-private fun DictationButton(dictation: CloudDictation, onFinish: () -> Unit) {
+private fun DictationButton(dictation: VoiceInput.Session, onFinish: () -> Unit) {
     val phase by dictation.phase.collectAsStateWithLifecycle()
     val level by dictation.level.collectAsStateWithLifecycle()
     val scale by animateFloatAsState(1f + level * 0.3f, label = "dictation level")

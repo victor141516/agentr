@@ -54,7 +54,7 @@ class ConversationService : LifecycleService() {
         )
         val text = when (s?.phase) {
             ConversationMode.Phase.LISTENING -> "Escuchando${s.engine.takeIf { it.isNotEmpty() }?.let { " ($it)" }.orEmpty()}…" +
-                s.partial.takeIf { it.isNotBlank() }?.let { " «${it.takeLast(80)}»" }.orEmpty()
+                s.heard.takeIf { it.isNotBlank() }?.let { " «${it.takeLast(80)}»" }.orEmpty()
             ConversationMode.Phase.THINKING -> "Pensando…"
             ConversationMode.Phase.SPEAKING -> "Respondiendo"
             null -> "Preparando…"
