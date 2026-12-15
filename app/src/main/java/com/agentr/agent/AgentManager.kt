@@ -300,6 +300,7 @@ class AgentManager(private val graph: AppGraph) {
     private fun launchRun(conversationId: String, loop: Boolean = true, prepare: suspend () -> Unit) {
         synchronized(jobs) {
             if (isRunning(conversationId)) return
+            graph.suggestions.clear(conversationId)
             _runs.update { it + (conversationId to LiveRun(conversationId)) }
             val job = graph.scope.launch(start = CoroutineStart.LAZY) {
                 try {
@@ -325,6 +326,8 @@ class AgentManager(private val graph: AppGraph) {
                     stopForQueued.remove(conversationId)
                     val next = listOfNotNull(queuedNow, pending?.joinToString("\n\n")).joinToString("\n\n")
                     if (next.isNotBlank()) sendOrQueue(conversationId, next)
+                    // Suggest the user's next message (not while the conversation mode talks, nor if more is coming).
+                    else if (loop && !com.agentr.voice.ConversationMode.isActive(conversationId)) graph.suggestions.generate(conversationId)
                 }
             }
             jobs[conversationId] = job

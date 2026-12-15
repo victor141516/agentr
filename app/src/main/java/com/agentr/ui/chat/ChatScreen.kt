@@ -347,6 +347,8 @@ fun ChatScreen(
 
     // The banners and the composer, shared by the Classic column and the Glass overlay.
     val queuedMessage by vm.queued.collectAsStateWithLifecycle()
+    val suggestions by graph.suggestions.byConversation.collectAsStateWithLifecycle()
+    val suggestion = suggestions[conversationId]
     val bottomArea: @Composable () -> Unit = {
         if (!authReady) {
             AuthBanner(onConnect = { onNavigate("settings/account") })
@@ -380,6 +382,7 @@ fun ChatScreen(
             conversation = conversationState?.takeIf { it.conversationId == conversationId },
             onEndConversation = { ConversationMode.stop(null) },
             onInterruptConversation = ConversationMode::interrupt,
+            suggestion = suggestion?.text?.takeIf { s -> c.messages.lastOrNull()?.id == suggestion?.afterMessageId && run == null && !s.isBlank() },
         )
     }
 

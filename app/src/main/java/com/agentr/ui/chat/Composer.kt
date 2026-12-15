@@ -51,6 +51,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
@@ -108,6 +114,8 @@ fun Composer(
     conversation: ConversationMode.State? = null,
     onEndConversation: () -> Unit = {},
     onInterruptConversation: () -> Unit = {},
+    /** AI-suggested next message: shown as the empty box's placeholder; a double tap on the box writes it in. */
+    suggestion: String? = null,
 ) {
     AppGlassPanel(
         classicColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -164,6 +172,7 @@ fun Composer(
                                 phase == CloudDictation.Phase.LISTENING -> "Te escucho…"
                                 phase == CloudDictation.Phase.TRANSCRIBING -> "Transcribiendo…"
                                 running -> "El agente está trabajando…"
+                                suggestion != null && dictation == null -> suggestion
                                 else -> "Pide algo a Agentr…"
                             },
                             style = MaterialTheme.typography.bodyLarge,
@@ -187,7 +196,13 @@ fun Composer(
                         keyboardActions = KeyboardActions(onSend = { if (canSend && !running) onSend() }),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .semantics { contentDescription = "Mensaje" }
+                            .acceptSuggestionOnDoubleTap(
+                                enabled = suggestion != null && dictation == null && value.text.isEmpty(),
+                            ) { suggestion?.let { onValueChange(TextFieldValue(it, TextRange(it.length))) } }
+                            .semantics {
+                                contentDescription = "Mensaje"
+                                if (suggestion != null && value.text.isEmpty()) stateDescription = "Sugerencia: $suggestion. Toca dos veces para escribirla."
+                            }
                             .onPreviewKeyEvent { event ->
                                 if (sendWithEnter && event.key == Key.Enter && !event.isShiftPressed) {
                                     if (event.type == KeyEventType.KeyDown && canSend && !running) onSend()
@@ -254,6 +269,25 @@ fun Composer(
         }
     }
 }
+
+/**
+ * Two quick taps on the field call [onAccept]. Watches the touches without consuming them, so the field still gets
+ * focus and its keyboard as usual.
+ */
+private fun Modifier.acceptSuggestionOnDoubleTap(enabled: Boolean, onAccept: () -> Unit): Modifier =
+    if (!enabled) this else pointerInput(onAccept) {
+        var lastUp = 0L
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val up = waitForUpOrCancellation(PointerEventPass.Initial) ?: return@awaitEachGesture
+            val slop = viewConfiguration.touchSlop
+            if ((up.position - down.position).getDistance() > slop) return@awaitEachGesture
+            if (up.uptimeMillis - lastUp <= viewConfiguration.doubleTapTimeoutMillis) {
+                lastUp = 0L
+                onAccept()
+            } else lastUp = up.uptimeMillis
+        }
+    }
 
 /** The queued message, first line only and in smaller type, with a button to take it back into the field. */
 @Composable
