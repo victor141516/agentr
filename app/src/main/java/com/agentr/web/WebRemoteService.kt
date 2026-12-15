@@ -41,10 +41,13 @@ class WebRemoteService : LifecycleService() {
 
     private fun build(s: WebRemote.State?): Notification {
         val connected = s?.clients?.count { it.status == WebRemote.Status.APPROVED && it.connected } ?: 0
+        val pending = s?.clients?.count { it.status == WebRemote.Status.PENDING && it.connected } ?: 0
         val text = when {
             s == null -> "Arrancando…"
             connected > 0 -> if (connected == 1) "1 navegador conectado" else "$connected navegadores conectados"
-            else -> "Esperando conexión · se apaga en ${s.idleSecondsLeft ?: 0} s"
+            // Someone is waiting for approval: the countdown is paused meanwhile.
+            pending > 0 -> "Esperando tu aprobación"
+            else -> "Nadie conectado · se apaga en ${s.idleSecondsLeft ?: 15} s"
         }
         val address = s?.addresses?.firstOrNull()?.let { "https://$it:${WebRemote.HTTPS_PORT}" }
         val stop = PendingIntent.getService(

@@ -2,6 +2,16 @@
 'use strict';
 
 const $ = (id) => document.getElementById(id);
+
+// Inline SVG icons (no emoji: not every system has a colour emoji font).
+const ICON = {
+  pin: '<svg class="ic" viewBox="0 0 24 24"><path d="M16 3l5 5-3 1-4 4 1 5-2 2-4-4-5 5-1-1 5-5-4-4 2-2 5 1 4-4z"/></svg>',
+  clip: '<svg class="ic" viewBox="0 0 24 24"><path d="M16.5 6.5l-8 8a2 2 0 002.8 2.8l8-8a4 4 0 00-5.6-5.6l-8 8a6 6 0 008.5 8.5l7-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+  folder: '<svg class="ic" viewBox="0 0 24 24"><path d="M3 6h7l2 2h9v11H3z"/></svg>',
+  file: '<svg class="ic" viewBox="0 0 24 24"><path d="M6 2h9l5 5v15H6z"/></svg>',
+  clock: '<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7v5l3 2" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
+  warn: '<svg class="ic" viewBox="0 0 24 24"><path d="M12 2l10 19H2z"/></svg>',
+};
 const state = {
   list: [],
   current: null,      // full conversation JSON
@@ -184,7 +194,7 @@ function renderList() {
   const items = state.list.filter((c) => !q || c.title.toLowerCase().includes(q) || c.preview.toLowerCase().includes(q));
   const pinned = items.filter((c) => c.pinned), rest = items.filter((c) => !c.pinned);
   const row = (c) => `<div class="item ${state.current && state.current.id === c.id ? 'active' : ''}" data-id="${esc(c.id)}">
-      <div class="t">${c.running ? '<i class="spin"></i>' : ''}${c.pinned ? '📌' : ''}<span>${esc(c.title)}</span><span class="muted small" style="margin-left:auto">${ago(c.updatedAt)}</span></div>
+      <div class="t">${c.running ? '<i class="spin"></i>' : ''}${c.pinned ? ICON.pin : ''}<span>${esc(c.title)}</span><span class="muted small" style="margin-left:auto">${ago(c.updatedAt)}</span></div>
       <div class="p">${esc(c.preview)}</div></div>`;
   let html = '';
   if (pinned.length && rest.length) html += '<div class="section">Fijadas</div>';
@@ -227,7 +237,7 @@ function renderChat(scroll) {
   const c = state.current;
   const stick = scroll || nearBottom();
   $('chat-title').textContent = c.title;
-  $('chat-sub').textContent = c.workingDirectory ? '📁 ' + c.workingDirectory : '';
+  $('chat-sub').innerHTML = c.workingDirectory ? ICON.folder + ' ' + esc(c.workingDirectory) : '';
   ['act-pin', 'act-rename', 'act-delete'].forEach((x) => $(x).classList.remove('hidden'));
   $('act-pin').textContent = c.pinned ? 'Desfijar' : 'Fijar';
   $('composer').classList.remove('hidden');
@@ -252,7 +262,7 @@ function renderMessage(m) {
     if (p.type === 'tool') return renderTool(p);
     return '';
   }).join('');
-  return `<div class="msg assistant">${body}${m.error ? `<div class="err">⚠ ${esc(m.error)}</div>` : ''}</div>`;
+  return `<div class="msg assistant">${body}${m.error ? `<div class="err">${ICON.warn} ${esc(m.error)}</div>` : ''}</div>`;
 }
 
 function renderTool(t) {
@@ -260,11 +270,12 @@ function renderTool(t) {
   const st = !r ? '<i class="spin"></i>' : r.isError ? '<span class="st error">error</span>' : `<span class="st">${r.status === 'denied' ? 'denegado' : (r.durationMs / 1000).toFixed(1) + ' s'}</span>`;
   let args = t.arguments;
   try { args = JSON.stringify(JSON.parse(t.arguments), null, 2); } catch (e) {}
+  // Images and delivered files stay visible under the folded tool card.
   const imgs = r ? r.images.map((p) => `<img class="att" src="${media(p)}">`).join('') : '';
-  const files = r ? r.files.map((p) => `<a class="file" href="${media(p)}" target="_blank">📄 ${esc(p.split('/').pop())}</a>`).join('') : '';
+  const files = r ? r.files.map((p) => `<a class="file" href="${media(p)}" target="_blank">${ICON.file} ${esc(p.split('/').pop())}</a>`).join('') : '';
   return `<details class="tool"><summary><span class="name">${esc(t.title)}</span><span class="sum">${esc(t.summary)}</span>${st}</summary>
     <div class="body"><div class="label">Argumentos</div><pre>${esc(args)}</pre>
-    ${r ? `<div class="label">Resultado</div><pre>${esc(r.content)}</pre>${imgs}` : ''}</div></details>${files}`;
+    ${r ? `<div class="label">Resultado</div><pre>${esc(r.content)}</pre>` : ''}</div></details>${imgs ? `<div class="tool-media">${imgs}</div>` : ''}${files}`;
 }
 
 function renderLive() {
@@ -291,11 +302,13 @@ function renderComposerState() {
   if (run) $('stop').onclick = () => api(`/api/conversations/${c.id}/stop`, {});
   // Placeholder: the suggestion when idle.
   const input = $('input');
-  input.placeholder = run ? 'El agente está trabajando… (lo que envíes se pone en cola)' : (c.suggestion ? c.suggestion + '   (doble clic para escribirla)' : 'Pide algo a Agentr…');
+  input.placeholder = run ? 'El agente está trabajando… (lo que envíes se pone en cola)' : (c.suggestion || 'Pide algo a Agentr…');
+  input.title = !run && c.suggestion ? 'Doble clic para escribir la sugerencia' : '';
+  autosize();
   // Queued message.
   const q = $('queued');
   if (c.queued) {
-    q.innerHTML = `⏱ <span>${esc(c.queued.split('\n')[0])}</span><button class="btn ghost small">Editar</button>`;
+    q.innerHTML = `${ICON.clock} <span>${esc(c.queued.split('\n')[0])}</span><button class="btn ghost small">Editar</button>`;
     q.querySelector('button').onclick = async () => { const r = await api(`/api/conversations/${c.id}/unqueue`, {}); if (r.text) { input.value = r.text; autosize(); } };
     q.classList.remove('hidden');
   } else q.classList.add('hidden');
@@ -338,7 +351,22 @@ function renderPrompt(run) {
 
 // ---- Composer --------------------------------------------------------------------------------------------
 
-function autosize() { const t = $('input'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 260) + 'px'; }
+// Grows with the text (or with a long placeholder while empty), up to a limit.
+function autosize() {
+  const t = $('input');
+  t.style.height = 'auto';
+  let h = t.scrollHeight;
+  if (!t.value && t.placeholder) {
+    const probe = document.createElement('textarea');
+    probe.className = t.className; probe.rows = 1;
+    probe.style.cssText = `position:absolute;visibility:hidden;width:${t.clientWidth}px;height:auto`;
+    probe.value = t.placeholder;
+    t.parentNode.appendChild(probe);
+    h = Math.max(h, probe.scrollHeight);
+    probe.remove();
+  }
+  t.style.height = Math.min(h, 260) + 'px';
+}
 
 let draftTimer = null;
 $('input').addEventListener('input', () => {
@@ -371,6 +399,7 @@ async function send() {
   } finally { $('send').disabled = false; }
 }
 
+$('attach').innerHTML = ICON.clip;
 $('attach').onclick = () => $('file').click();
 $('file').onchange = async () => {
   for (const f of $('file').files) {

@@ -47,15 +47,17 @@
     <div id="messages" class="messages"></div>
 
     <div id="composer" class="composer hidden">
-      <div id="todo" class="todo hidden"></div>
       <div id="prompt" class="prompt hidden"></div>
-      <div id="queued" class="queued hidden"></div>
-      <div id="attachments" class="attachments hidden"></div>
-      <div class="input-row">
-        <button id="attach" class="btn ghost icon" title="Adjuntar imágenes">📎</button>
-        <input id="file" type="file" accept="image/*" multiple hidden>
-        <textarea id="input" rows="1" placeholder="Pide algo a Agentr…"></textarea>
-        <button id="send" class="btn primary icon" title="Enviar (Enter)">↑</button>
+      <div class="box">
+        <div id="todo" class="todo hidden"></div>
+        <div id="queued" class="queued hidden"></div>
+        <div id="attachments" class="attachments hidden"></div>
+        <div class="input-row">
+          <button id="attach" class="btn ghost icon" title="Adjuntar imágenes"></button>
+          <input id="file" type="file" accept="image/*" multiple hidden>
+          <textarea id="input" rows="1" placeholder="Pide algo a Agentr…"></textarea>
+          <button id="send" class="btn primary icon" title="Enviar (Enter)">↑</button>
+        </div>
       </div>
       <div id="status" class="status muted small"></div>
     </div>

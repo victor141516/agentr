@@ -49,8 +49,14 @@ fun WebRemoteCard(
                 Column(Modifier.weight(1f)) {
                     Text("Acceso web activo", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     val waiting = state.idleSecondsLeft
+                    val connected = state.clients.count { it.status == WebRemote.Status.APPROVED && it.connected }
                     Text(
-                        if (waiting != null) "Nadie conectado · se apaga en $waiting s" else "Conectado",
+                        when {
+                            waiting != null -> "Nadie conectado · se apaga en $waiting s"
+                            connected == 0 -> "Esperando tu aprobación"
+                            connected == 1 -> "1 navegador conectado"
+                            else -> "$connected navegadores conectados"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
