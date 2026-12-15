@@ -78,9 +78,10 @@ class ChatViewModel(private val graph: AppGraph, val conversationId: String) : V
      * During a dictation it stops listening and sends as soon as the last words are transcribed.
      */
     fun sendComposer(): Boolean {
-        if (dictation != null) {
+        dictation?.let { capture ->
             sendAfterDictation = true
-            dictation?.stop()
+            capture.sendAfter.value = true
+            capture.stop()
             return false
         }
         if (!canSend || run.value != null) return false
@@ -108,6 +109,8 @@ class ChatViewModel(private val graph: AppGraph, val conversationId: String) : V
     }
 
     // ---- Live dictation with a cloud engine (Claude / Codex): the text streams into the composer ----
+    // The dictation itself lives in VoiceInput (it outlives this screen); this ViewModel only attaches to the one
+    // for its conversation and mirrors it into the composer.
 
     /** The capture in progress, or null. */
     var dictation by mutableStateOf<VoiceInput.Session?>(null)
@@ -117,10 +120,17 @@ class ChatViewModel(private val graph: AppGraph, val conversationId: String) : V
     var dictationError by mutableStateOf<String?>(null)
 
     private var dictationJob: Job? = null
-    /** Composer text before the dictation started; the live transcript is shown after it. */
-    private var dictationBase = ""
-    /** "Enviar" was pressed while dictating: send once the transcript is final. */
+    private var attached: VoiceInput.Session? = null
+    /** "Enviar" was pressed while dictating: send once the transcript is final (mirrors the session's flag). */
     private var sendAfterDictation by mutableStateOf(false)
+
+    init {
+        viewModelScope.launch {
+            VoiceInput.dictations.map { it[conversationId] }.distinctUntilChanged().collect { capture ->
+                if (capture != null && capture !== attached) attach(capture)
+            }
+        }
+    }
 
     fun startDictation(engine: VoiceEngine) {
         if (dictation != null) return
@@ -129,16 +139,21 @@ class ChatViewModel(private val graph: AppGraph, val conversationId: String) : V
             dictationError = "El modo conversación está usando el micrófono."
             return
         }
-        val capture = VoiceInput.startDictation(graph, engine)
+        attach(VoiceInput.startDictation(graph, engine, conversationId, input.text))
+    }
+
+    /** Follows [capture] (new, or one that kept going while this screen was recreated) until its final text. */
+    private fun attach(capture: VoiceInput.Session) {
+        if (attached === capture) return
+        attached = capture
         dictation = capture
-        dictationBase = input.text
-        sendAfterDictation = false
+        sendAfterDictation = capture.sendAfter.value
         dictationJob = viewModelScope.launch {
-            val live = launch { capture.text.collect(::showDictation) }
+            val live = launch { capture.text.collect { showDictation(capture, it) } }
             try {
                 val text = capture.await()
                 live.cancel()
-                showDictation(text)
+                showDictation(capture, text)
                 if (text.isBlank()) dictationError = "No he oído nada."
             } catch (e: CancellationException) {
                 throw e
@@ -147,17 +162,19 @@ class ChatViewModel(private val graph: AppGraph, val conversationId: String) : V
                 dictationError = e.message ?: "No se pudo transcribir el audio."
             } finally {
                 live.cancel()
-                dictation = null
+                if (dictation === capture) dictation = null
+                // Taken only once finished: if this ViewModel goes away mid-dictation, the next one attaches.
+                if (capture.result.isCompleted) VoiceInput.consume(capture)
             }
-            if (sendAfterDictation) {
+            if (capture.sendAfter.value) {
                 sendAfterDictation = false
                 sendComposer()
             }
         }
     }
 
-    private fun showDictation(text: String) {
-        val joined = joinDictation(dictationBase, text)
+    private fun showDictation(capture: VoiceInput.Session, text: String) {
+        val joined = joinDictation(capture.base, text)
         input = TextFieldValue(joined, TextRange(joined.length))
     }
 
@@ -172,7 +189,7 @@ class ChatViewModel(private val graph: AppGraph, val conversationId: String) : V
         VoiceInput.cancel(capture)
         dictationJob?.cancel()
         dictation = null
-        input = TextFieldValue(dictationBase, TextRange(dictationBase.length))
+        input = TextFieldValue(capture.base, TextRange(capture.base.length))
     }
 
     fun addAttachments(uris: List<Uri>) {

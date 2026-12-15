@@ -19,6 +19,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -37,7 +38,17 @@ import kotlin.coroutines.resume
 object VoiceInput {
     enum class Owner { DICTATION, CONVERSATION }
 
-    class Session internal constructor(val owner: Owner, val engine: VoiceEngine) {
+    class Session internal constructor(
+        val owner: Owner,
+        val engine: VoiceEngine,
+        /** Dictation: conversation whose composer receives the text. */
+        val target: String = "",
+        /** Dictation: composer text before it started; the transcript goes after it. */
+        val base: String = "",
+    ) {
+        /** Dictation: "Enviar" was pressed while recording, so the chat sends once the transcript is final. */
+        val sendAfter = MutableStateFlow(false)
+
         internal val _text = MutableStateFlow("")
         internal val _level = MutableStateFlow(0f)
         internal val _phase = MutableStateFlow(CloudDictation.Phase.CONNECTING)
@@ -69,6 +80,19 @@ object VoiceInput {
     /** The session holding the microphone, or null. */
     val active: StateFlow<Session?> = _active.asStateFlow()
 
+    private val _dictations = MutableStateFlow<Map<String, Session>>(emptyMap())
+    /**
+     * Chat dictations by conversation id, from their start until the chat takes the final text ([consume]). They live
+     * here, not in the screen, so recreating the screen (rotation) or leaving the chat does not lose them: the chat
+     * attaches to the one for its conversation and reflects it.
+     */
+    val dictations: StateFlow<Map<String, Session>> = _dictations.asStateFlow()
+
+    /** The chat took the final text of [session]. */
+    fun consume(session: Session) {
+        _dictations.update { if (it[session.target] === session) it - session.target else it }
+    }
+
     /** Cancels [session] (nothing is kept). */
     fun cancel(session: Session) {
         session.segment?.stop()
@@ -76,6 +100,7 @@ object VoiceInput {
         session.phrases.close()
         session.result.cancel()
         _active.compareAndSet(session, null)
+        if (session.owner == Owner.DICTATION) consume(session)
     }
 
     private fun take(session: Session) {
@@ -83,10 +108,11 @@ object VoiceInput {
         _active.value = session
     }
 
-    /** Chat dictation with a cloud engine: the transcript grows until [Session.stop]. */
-    fun startDictation(graph: AppGraph, engine: VoiceEngine): Session {
-        val session = Session(Owner.DICTATION, engine)
+    /** Chat dictation with a cloud engine into [target]'s composer (after [base]): the transcript grows until [Session.stop]. */
+    fun startDictation(graph: AppGraph, engine: VoiceEngine, target: String, base: String): Session {
+        val session = Session(Owner.DICTATION, engine, target, base)
         take(session)
+        _dictations.update { it + (target to session) }
         session.job = scope.launch {
             val segment = CloudDictation(graph, engine)
             session.segment = segment

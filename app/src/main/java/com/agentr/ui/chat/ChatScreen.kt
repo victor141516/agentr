@@ -197,8 +197,11 @@ fun ChatScreen(
                 Lifecycle.Event.ON_START -> AppVisibility.visibleConversationId = conversationId
                 Lifecycle.Event.ON_STOP -> {
                     if (AppVisibility.visibleConversationId == conversationId) AppVisibility.visibleConversationId = null
-                    // Background apps cannot record; keep what was said so far.
-                    vm.finishDictation()
+                    // Background apps cannot record; keep what was said so far. A rotation also stops the screen,
+                    // but the dictation lives in VoiceInput and the recreated screen picks it up: keep recording.
+                    var c = context
+                    while (c is android.content.ContextWrapper && c !is android.app.Activity) c = c.baseContext
+                    if ((c as? android.app.Activity)?.isChangingConfigurations != true) vm.finishDictation()
                     // The conversation mode keeps talking in the background; plain read-aloud stops.
                     if (ConversationMode.activeConversationId == null) ReadAloud.stop()
                 }
