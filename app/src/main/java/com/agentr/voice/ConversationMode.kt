@@ -286,7 +286,11 @@ object ConversationMode {
                     // Saved messages are final: their last sentence is read even without anything after it.
                     // The saved message can arrive while the draft still lags a few characters behind it: then the
                     // draft is that same message, not new text (appending it would read the reply twice).
-                    val text = if (draft.isNotEmpty() && done.lastOrNull()?.startsWith(draft) != true) {
+                    // Compared without whitespace: the saved text and the streamed draft may differ in spacing.
+                    fun squash(s: String) = s.filterNot { it.isWhitespace() }
+                    val draftKey = squash(draft)
+                    val draftSaved = draftKey.isNotEmpty() && done.any { squash(it).startsWith(draftKey) }
+                    val text = if (draft.isNotEmpty() && !draftSaved) {
                         if (doneText.isEmpty()) draft else "$doneText\n\n$draft"
                     } else doneText
                     Reply(text, doneText.length, userCount, segment)

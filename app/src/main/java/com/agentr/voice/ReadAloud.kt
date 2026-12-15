@@ -127,6 +127,8 @@ object ReadAloud {
         var queuedText = ""
         var utterances = 0
         var finished = false
+        /** Sentences already queued (without whitespace): the same reply is never read twice. */
+        val seen = HashSet<String>()
     }
 
     @Volatile private var stream: Stream? = null
@@ -175,7 +177,13 @@ object ReadAloud {
 
     private fun queue(s: Stream, markdown: String) {
         val engine = tts ?: return
-        for (chunk in SpeechText.chunks(SpeechText.clean(markdown))) {
+        val sentences = SpeechText.chunks(SpeechText.clean(markdown))
+            .flatMap { it.split(Regex("(?<=[.!?…])\\s+")) }
+            .filter { it.isNotBlank() }
+        val fresh = sentences.filter { s.seen.add(it.filterNot(Char::isWhitespace)) }
+        if (fresh.size < sentences.size) VoiceTrace.mark("tts_skip", "${sentences.size - fresh.size} frases ya leídas")
+        if (fresh.isEmpty()) return
+        for (chunk in SpeechText.chunks(fresh.joinToString(" "))) {
             val id = "${s.key}#${s.utterances++}"
             lastUtterance = id
             VoiceTrace.mark("tts_queue", "$id: ${chunk.take(60)}")
