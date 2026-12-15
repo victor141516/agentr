@@ -117,6 +117,20 @@
                 android:value="Runs the on-device AI agent while it operates other apps on the user's behalf" />
         </service>
 
+        <!-- Web remote (docs/web-remote.md): keeps the HTTP/HTTPS servers alive while they are on. -->
+        <service
+            android:name=".web.WebRemoteService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Serves the app's own web interface to browsers the user approved on the phone" />
+        </service>
+
+        <receiver
+            android:name=".web.WebApprovals$Receiver"
+            android:exported="false" />
+
         <!-- Android Auto: Agentr appears as a media app whose single item starts the conversation mode. -->
         <service
             android:name=".car.CarAssistantService"

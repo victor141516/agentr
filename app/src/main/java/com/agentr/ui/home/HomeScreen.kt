@@ -29,6 +29,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Alarm
+import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material3.LocalContentColor
+import com.agentr.web.WebRemote
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Close
@@ -119,6 +122,7 @@ fun HomeScreen(
     val settings by graph.settings.settings.collectAsStateWithLifecycle()
     val auth by graph.auth.state.collectAsStateWithLifecycle()
     val needsAuth = settings.authMethod?.let { !auth.isConfigured(it) } ?: true
+    val webRemote by WebRemote.state.collectAsStateWithLifecycle()
 
     var query by rememberSaveable { mutableStateOf("") }
     val hidden = remember { mutableStateListOf<String>() }
@@ -168,6 +172,17 @@ fun HomeScreen(
             AppTopBar(
                 title = { Text("Agentr") },
                 actions = {
+                    AppIconButton(onClick = {
+                        if (WebRemote.isOn) WebRemote.stop(context)
+                        else runCatching { WebRemote.start(context, graph) }
+                            .onFailure { e -> scope.launch { snackbar.showSnackbar("No se pudo encender el acceso web: ${e.message}") } }
+                    }) {
+                        Icon(
+                            Icons.Rounded.Computer,
+                            contentDescription = if (webRemote != null) "Apagar el acceso web" else "Encender el acceso web",
+                            tint = if (webRemote != null) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                        )
+                    }
                     AppIconButton(onClick = { onNavigate("settings") }) {
                         Icon(Icons.Rounded.Settings, contentDescription = "Ajustes")
                     }
@@ -197,6 +212,18 @@ fun HomeScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
+            webRemote?.let { web ->
+                item(key = "web") {
+                    WebRemoteCard(
+                        state = web,
+                        onStop = { WebRemote.stop(context) },
+                        onApprove = { WebRemote.approve(context, it) },
+                        onReject = { WebRemote.reject(context, it) },
+                        onKick = { WebRemote.kick(context, it) },
+                        modifier = Modifier.animateItem(),
+                    )
+                }
+            }
             if (needsAuth) {
                 item(key = "auth") {
                     AuthBannerCard(onClick = { onNavigate("settings/account") }, modifier = Modifier.animateItem())

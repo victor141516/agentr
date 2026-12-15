@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agentr</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<div id="gate" class="gate hidden">
+  <div class="gate-card">
+    <div class="logo">Agentr</div>
+    <div id="gate-text">Conectando con el móvil…</div>
+    <div id="gate-sub" class="muted"></div>
+  </div>
+</div>
+
+<div id="app" class="app hidden">
+  <aside id="sidebar">
+    <div class="side-head">
+      <span class="logo">Agentr</span>
+      <button id="new-chat" class="btn primary" title="Nueva conversación">+ Nueva</button>
+    </div>
+    <input id="search" class="search" placeholder="Buscar conversaciones…" autocomplete="off">
+    <div id="list" class="list"></div>
+    <div class="side-foot">
+      <span id="conn" class="dot off" title="Conexión con el móvil"></span>
+      <span id="conn-text" class="muted">Desconectado</span>
+      <button id="logout" class="btn ghost small" title="Cerrar la sesión en este navegador">Salir</button>
+    </div>
+  </aside>
+
+  <main id="main">
+    <header class="chat-head">
+      <button id="toggle-side" class="btn ghost icon" title="Conversaciones">☰</button>
+      <div class="title-wrap">
+        <div id="chat-title" class="chat-title">Elige o crea una conversación</div>
+        <div id="chat-sub" class="muted small"></div>
+      </div>
+      <div class="head-actions">
+        <button id="act-pin" class="btn ghost small hidden">Fijar</button>
+        <button id="act-rename" class="btn ghost small hidden">Renombrar</button>
+        <button id="act-delete" class="btn ghost small danger hidden">Borrar</button>
+      </div>
+    </header>
+
+    <div id="messages" class="messages"></div>
+
+    <div id="composer" class="composer hidden">
+      <div id="todo" class="todo hidden"></div>
+      <div id="prompt" class="prompt hidden"></div>
+      <div id="queued" class="queued hidden"></div>
+      <div id="attachments" class="attachments hidden"></div>
+      <div class="input-row">
+        <button id="attach" class="btn ghost icon" title="Adjuntar imágenes">📎</button>
+        <input id="file" type="file" accept="image/*" multiple hidden>
+        <textarea id="input" rows="1" placeholder="Pide algo a Agentr…"></textarea>
+        <button id="send" class="btn primary icon" title="Enviar (Enter)">↑</button>
+      </div>
+      <div id="status" class="status muted small"></div>
+    </div>
+  </main>
+</div>
+
+<div id="viewer" class="viewer hidden"><img id="viewer-img" alt=""></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

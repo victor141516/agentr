@@ -1,6 +1,8 @@
 # Interfaz web: control remoto del móvil
 
-Estado: diseñado, sin empezar.
+Estado: fase 1 hecha (servidor, aprobación, conversaciones y chat en directo). Pendiente: voz (fase 2) y ajustes (fase 3).
+
+Código: `web/` (`WebRemote` estado, sesiones y apagado; `MiniHttpServer` HTTP/WebSocket propio, sin dependencias; `WebTls` certificado en el Android Keystore; `WebApi` endpoints y eventos; `WebApprovals` aviso Permitir/Rechazar; `WebRemoteService` servicio en primer plano), la página en `assets/web/` y la tarjeta `ui/home/WebRemoteCard`. Puertos: HTTP 8080, HTTPS 8443.
 
 Un servidor web dentro de Agentr para usar la app desde el navegador de otro equipo (ordenador, tablet, otro móvil) igual que en el propio móvil.
 
