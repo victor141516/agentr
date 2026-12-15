@@ -308,7 +308,7 @@ function renderComposerState() {
   // Placeholder: the suggestion when idle.
   const input = $('input');
   input.placeholder = run ? 'El agente está trabajando… (lo que envíes se pone en cola)' : (c.suggestion || 'Pide algo a Agentr…');
-  input.title = !run && c.suggestion ? 'Doble clic para escribir la sugerencia' : '';
+  input.title = !run && c.suggestion ? 'Tab o → para escribir la sugerencia' : '';
   autosize();
   // Queued message.
   const q = $('queued');
@@ -381,11 +381,15 @@ $('input').addEventListener('input', () => {
   if (c) draftTimer = setTimeout(() => api(`/api/conversations/${c.id}/draft`, { text: $('input').value }).catch(() => {}), 500);
 });
 $('input').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
-});
-$('input').addEventListener('dblclick', () => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); return; }
+  // Tab or → on the empty box writes the suggested reply (like accepting an autocompletion).
   const c = state.current;
-  if (c && !c.run && c.suggestion && !$('input').value) { $('input').value = c.suggestion; autosize(); }
+  if ((e.key === 'Tab' || e.key === 'ArrowRight') && !e.shiftKey && !$('input').value && c && !c.run && c.suggestion) {
+    e.preventDefault();
+    $('input').value = c.suggestion;
+    autosize();
+    $('input').dispatchEvent(new Event('input'));
+  }
 });
 $('send').onclick = send;
 

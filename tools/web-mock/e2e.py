@@ -262,7 +262,17 @@ def test_send_streams_and_suggestion(b):
     b.wait("[...document.querySelectorAll('.msg.assistant .text')].some(x => x.innerText.includes('respuesta simulada'))", what="final reply")
     b.wait("document.getElementById('input').placeholder.includes('Sí, hazlo')", what="suggestion placeholder")
     b.dblclick("#input")
+    assert b.js("document.getElementById('input').value") == "", "double click must not write it"
+    b.key("#input", "Tab")
     assert b.js("document.getElementById('input').value") == "Sí, hazlo"
+    b.type("#input", "")
+    b.key("#input", "ArrowRight")
+    assert b.js("document.getElementById('input').value") == "Sí, hazlo"
+    # With text already written, the keys keep their usual meaning.
+    b.type("#input", "otra cosa")
+    b.key("#input", "Tab")
+    assert b.js("document.getElementById('input').value") == "otra cosa"
+    b.type("#input", "")
     # The list shows the new title.
     b.wait("[...document.querySelectorAll('#list .item')].some(x => x.innerText.includes('hola mock'))", what="list updated")
 
