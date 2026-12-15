@@ -251,12 +251,15 @@ object ConversationMode {
         graph.agent.runs.first { it[conversationId] != null }
         VoiceTrace.mark("agent_start")
         if (ReadAloud.speaking.value != null) ReadAloud.speaking.first { it == null }
-        val key = "conv-${System.currentTimeMillis()}"
+        var key = "conv-${System.currentTimeMillis()}"
         // The reply is read while it is written: each finished sentence goes to the voice at once. Once the user
-        // talks over it (ReadAloud.stop), the rest of this turn's reply is no longer read.
+        // talks over it (ReadAloud.stop), the rest of that reply is no longer read; but if what they said is queued
+        // into this same run (a new user message), the answer to it is read again from there.
         var started = false
         var interrupted = false
         var lastReply = ""
+        var base = 0
+        var users = 1
         kotlinx.coroutines.coroutineScope {
             // Persisted assistant text of this turn plus the live draft: shown on screen and fed to the voice.
             val reader = launch {
@@ -265,18 +268,35 @@ object ConversationMode {
                     if (turnMessages.any { m -> m.role == Role.ASSISTANT && m.parts.any { it is Part.ToolCall && it.name in SCREEN_TOOLS } }) {
                         usingScreen.value = true
                     }
-                    val done = turnMessages.filter { it.role == Role.ASSISTANT }
+                    fun texts(ms: List<com.agentr.core.model.ChatMessage>) = ms.filter { it.role == Role.ASSISTANT }
                         .flatMap { m -> m.parts.filterIsInstance<Part.Text>().map { it.text.trim() } }.filter { it.isNotEmpty() }
+                    val done = texts(turnMessages)
                     val draft = runs[conversationId]?.draftText?.trim().orEmpty()
                     val doneText = done.joinToString("\n\n")
+                    // Where the reply to the latest user message (a queued one, after the first) starts in the text.
+                    val lastUser = turnMessages.indexOfLast { it.role == Role.USER }
+                    val before = texts(turnMessages.take(lastUser.coerceAtLeast(0))).joinToString("\n\n")
+                    val segment = if (before.isEmpty()) 0 else before.length + 2
+                    val userCount = turnMessages.count { it.role == Role.USER }
                     // Saved messages are final: their last sentence is read even without anything after it.
-                    if (draft.isNotEmpty() && done.lastOrNull() != draft) {
-                        (if (doneText.isEmpty()) draft else "$doneText\n\n$draft") to doneText.length
-                    } else doneText to doneText.length
-                }.collect { (r, settled) ->
+                    val text = if (draft.isNotEmpty() && done.lastOrNull() != draft) {
+                        if (doneText.isEmpty()) draft else "$doneText\n\n$draft"
+                    } else doneText
+                    Reply(text, doneText.length, userCount, segment)
+                }.collect { (r, settled, userCount, segment) ->
                     lastReply = r
                     update { it.copy(reply = r) }
-                    if (interrupted || r.isBlank()) return@collect
+                    if (userCount > users) {
+                        users = userCount
+                        if (interrupted || (started && ReadAloud.speaking.value != key)) {
+                            // The user talked over the reply and their words reached this run: read the new answer.
+                            interrupted = false
+                            started = false
+                            base = segment
+                            key = "conv-${System.currentTimeMillis()}"
+                        }
+                    }
+                    if (interrupted || r.length <= base || r.substring(base).isBlank()) return@collect
                     if (!started) {
                         val s = graph.settings.current
                         if (!ReadAloud.beginStream(context, key, s.ttsVoice, s.ttsRatePercent)) { interrupted = true; return@collect }
@@ -284,7 +304,7 @@ object ConversationMode {
                         VoiceTrace.mark("tts_request", "streaming")
                     }
                     if (ReadAloud.speaking.value != key) { interrupted = true; return@collect }
-                    ReadAloud.feedStream(key, r, settled)
+                    ReadAloud.feedStream(key, r.substring(base), (settled - base).coerceAtLeast(0))
                 }
             }
             // SPEAKING while the voice sounds, THINKING while the agent works in silence.
@@ -306,7 +326,8 @@ object ConversationMode {
             update { it.copy(reply = answer) }
             if (started && !interrupted && ReadAloud.speaking.value == key) {
                 // The final text, in case the last draft update was missed; then wait for the voice to finish.
-                ReadAloud.endStream(key, if (answer.startsWith(lastReply)) answer else lastReply)
+                val full = if (answer.startsWith(lastReply)) answer else lastReply
+                ReadAloud.endStream(key, full.substring(base.coerceAtMost(full.length)))
                 update { it.copy(phase = Phase.SPEAKING) }
                 ReadAloud.speaking.first { it != key }
                 VoiceTrace.mark("tts_done")
@@ -339,6 +360,9 @@ object ConversationMode {
         append(jobs.joinToString("; ") { "${it.id} (${it.status()}, `${it.command.take(80)}`)" })
         append(". Revisa su salida con shell_output y cuéntale al usuario el resultado en una o dos frases.")
     }
+
+    /** This turn's reply so far: [text], its saved (final) prefix length, user messages seen and where the latest answer starts. */
+    private data class Reply(val text: String, val settled: Int, val users: Int, val segment: Int)
 
     /** Text of the assistant messages after the last user message. */
     private fun lastAnswer(graph: AppGraph, conversationId: String, start: Int): String {
