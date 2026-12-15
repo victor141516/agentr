@@ -30,6 +30,24 @@ Las cuentas de suscripción (Claude, ChatGPT) no ofrecen una API de voz utilizab
   - Reproducción con `AudioTrack` y los mismos atributos de llamada que hoy, para no perder la cancelación de eco.
 - Ajuste en Ajustes › Personalización › Lectura en voz alta: proveedor y voz, con la de Android como alternativa si falla la red.
 
+## Prueba en el móvil (15-dic-2026): voces neurales locales
+
+Probadas con VoxSherpa TTS v4.0 (app libre sobre sherpa-onnx, `com.CodeBySonu.VoxSherpa`, APK de GitHub con sha256 f8680c34…71112), en el OnePlus CPH2653:
+
+| Modelo | Tamaño | Voces en español | Velocidad (≈8 s de audio) | Impresión |
+|---|---|---|---|---|
+| Piper Coqui-spanish | 71 MB | 1 masculina | < 1 s | Suena bien (Víctor). Muy rápido: válido para leer frase a frase. |
+| Kokoro-82M (53 voces, multilingüe) | 337 MB | Dora (mujer), Alex (hombre) | ≈ 5 s | Más natural, pero lento para el modo conversación sin generar por adelantado. |
+| Piper Carlfm-low | 20 MB | 1 masculina | — | No probada (calidad baja). |
+| Piper es_ES-sharvard-medium | 92 MB (de sherpa-onnx) | 2 (hombre y mujer) | — | VoxSherpa lo importa pero no lo carga. Escuchadas solo las muestras oficiales. |
+
+Otras voces Piper en español convertidas por sherpa-onnx (https://k2-fsa.github.io/sherpa/onnx/tts/all/): es_ES-davefx-medium, es_ES-miro-high, es_AR-daniela-high (mujer, alta calidad), es_MX-ald-medium… Descarga: `https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-<voz>.tar.bz2` (incluye `.onnx`, `tokens.txt` y `espeak-ng-data`). Muestras: `https://k2-fsa.github.io/sherpa/onnx/tts/all/piper/mp3/<locale>/vits-piper-<voz>/<speaker>.mp3`.
+
+Conclusiones:
+- Piper es la opción local viable para leer frase a frase: rápido y suena bien. Kokoro solo valdría generando la frase siguiente mientras suena la actual.
+- Para integrarlo: la librería de sherpa-onnx para Android (`OfflineTts` con `OfflineTtsVitsModelConfig(model, tokens, dataDir)`; `generateWithConfigAndCallback` da las muestras en float). Los modelos se descargan aparte a `filesDir`, no van en el APK.
+- Alternativa sin código: el APK oficial «sherpa-onnx TTS engine» con la voz incluida se registra como motor de Android y `ReadAloud` lo usaría tal cual.
+
 ## Recomendación inicial
 
 1. Gemini TTS con la clave de Gemini que ya existe: mejor calidad sin cuentas nuevas y con capa gratuita.
