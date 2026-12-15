@@ -271,8 +271,10 @@ object ConversationMode {
                     if (turnMessages.any { m -> m.role == Role.ASSISTANT && m.parts.any { it is Part.ToolCall && it.name in SCREEN_TOOLS } }) {
                         usingScreen.value = true
                     }
+                    // One entry per message, its text blocks joined as the live draft joins them (no separator), so a
+                    // saved message and the draft it came from compare equal.
                     fun texts(ms: List<com.agentr.core.model.ChatMessage>) = ms.filter { it.role == Role.ASSISTANT }
-                        .flatMap { m -> m.parts.filterIsInstance<Part.Text>().map { it.text.trim() } }.filter { it.isNotEmpty() }
+                        .map { m -> m.parts.filterIsInstance<Part.Text>().joinToString("") { it.text }.trim() }.filter { it.isNotEmpty() }
                     val done = texts(turnMessages)
                     val draft = runs[conversationId]?.draftText?.trim().orEmpty()
                     val doneText = done.joinToString("\n\n")
@@ -373,7 +375,7 @@ object ConversationMode {
     private fun lastAnswer(graph: AppGraph, conversationId: String, start: Int): String {
         val messages = graph.conversations.get(conversationId)?.messages.orEmpty()
         return messages.drop(start).filter { it.role == Role.ASSISTANT }
-            .flatMap { m -> m.parts.filterIsInstance<Part.Text>().map { it.text.trim() } }.filter { it.isNotEmpty() }
+            .map { m -> m.parts.filterIsInstance<Part.Text>().joinToString("") { it.text }.trim() }.filter { it.isNotEmpty() }
             .joinToString("\n\n")
     }
 

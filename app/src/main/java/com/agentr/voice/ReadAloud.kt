@@ -178,6 +178,7 @@ object ReadAloud {
         for (chunk in SpeechText.chunks(SpeechText.clean(markdown))) {
             val id = "${s.key}#${s.utterances++}"
             lastUtterance = id
+            VoiceTrace.mark("tts_queue", "$id: ${chunk.take(60)}")
             engine.speak(chunk, TextToSpeech.QUEUE_ADD, Bundle(), id)
         }
     }
