@@ -245,6 +245,8 @@ object ConversationMode {
         update { it.copy(phase = Phase.THINKING, said = shown, reply = "") }
         if (graph.agent.runs.value[conversationId] != null) graph.agent.runs.first { it[conversationId] == null }
         VoiceTrace.mark("send")
+        // This turn's reply is every assistant message after this point (messages queued meanwhile included).
+        val start = graph.conversations.get(conversationId)?.messages?.size ?: 0
         graph.agent.send(conversationId, message)
         graph.agent.runs.first { it[conversationId] != null }
         VoiceTrace.mark("agent_start")
@@ -259,17 +261,19 @@ object ConversationMode {
             // Persisted assistant text of this turn plus the live draft: shown on screen and fed to the voice.
             val reader = launch {
                 combine(graph.conversations.observe(conversationId), graph.agent.runs) { c, runs ->
-                    val msgs = c?.messages.orEmpty()
-                    val lastUser = msgs.indexOfLast { it.role == Role.USER }
-                    val turnMessages = msgs.drop(lastUser + 1)
+                    val turnMessages = c?.messages.orEmpty().drop(start)
                     if (turnMessages.any { m -> m.role == Role.ASSISTANT && m.parts.any { it is Part.ToolCall && it.name in SCREEN_TOOLS } }) {
                         usingScreen.value = true
                     }
                     val done = turnMessages.filter { it.role == Role.ASSISTANT }
                         .flatMap { m -> m.parts.filterIsInstance<Part.Text>().map { it.text.trim() } }.filter { it.isNotEmpty() }
                     val draft = runs[conversationId]?.draftText?.trim().orEmpty()
-                    (if (draft.isNotEmpty() && done.lastOrNull() != draft) done + draft else done).joinToString("\n\n")
-                }.collect { r ->
+                    val doneText = done.joinToString("\n\n")
+                    // Saved messages are final: their last sentence is read even without anything after it.
+                    if (draft.isNotEmpty() && done.lastOrNull() != draft) {
+                        (if (doneText.isEmpty()) draft else "$doneText\n\n$draft") to doneText.length
+                    } else doneText to doneText.length
+                }.collect { (r, settled) ->
                     lastReply = r
                     update { it.copy(reply = r) }
                     if (interrupted || r.isBlank()) return@collect
@@ -280,7 +284,7 @@ object ConversationMode {
                         VoiceTrace.mark("tts_request", "streaming")
                     }
                     if (ReadAloud.speaking.value != key) { interrupted = true; return@collect }
-                    ReadAloud.feedStream(key, r)
+                    ReadAloud.feedStream(key, r, settled)
                 }
             }
             // SPEAKING while the voice sounds, THINKING while the agent works in silence.
@@ -298,7 +302,7 @@ object ConversationMode {
             graph.agent.runs.first { it[conversationId] == null }
             reader.cancel()
             VoiceTrace.mark("agent_end")
-            val answer = lastAnswer(graph, conversationId)
+            val answer = lastAnswer(graph, conversationId, start)
             update { it.copy(reply = answer) }
             if (started && !interrupted && ReadAloud.speaking.value == key) {
                 // The final text, in case the last draft update was missed; then wait for the voice to finish.
@@ -337,10 +341,9 @@ object ConversationMode {
     }
 
     /** Text of the assistant messages after the last user message. */
-    private fun lastAnswer(graph: AppGraph, conversationId: String, skip: Set<String> = emptySet()): String {
+    private fun lastAnswer(graph: AppGraph, conversationId: String, start: Int): String {
         val messages = graph.conversations.get(conversationId)?.messages.orEmpty()
-        val lastUser = messages.indexOfLast { it.role == Role.USER }
-        return messages.drop(lastUser + 1).filter { it.role == Role.ASSISTANT && it.id !in skip }
+        return messages.drop(start).filter { it.role == Role.ASSISTANT }
             .flatMap { m -> m.parts.filterIsInstance<Part.Text>().map { it.text.trim() } }.filter { it.isNotEmpty() }
             .joinToString("\n\n")
     }

@@ -139,12 +139,13 @@ object ReadAloud {
 
     /**
      * The whole text written so far ([markdown]); the sentences completed since the last call are queued after
-     * what is being read. An unfinished sentence waits for the next call (or [endStream]).
+     * what is being read. An unfinished sentence waits for the next call (or [endStream]). The first [settled]
+     * characters are final (e.g. messages already saved, like the sentence before tool calls) and are read whole.
      */
-    fun feedStream(key: String, markdown: String) {
+    fun feedStream(key: String, markdown: String, settled: Int = 0) {
         val s = stream?.takeIf { it.key == key } ?: return
         if (markdown.length < s.consumed) return
-        val ready = SpeechText.completedPrefix(markdown, s.consumed)
+        val ready = maxOf(SpeechText.completedPrefix(markdown, s.consumed), settled.coerceAtMost(markdown.length))
         if (ready > s.consumed) {
             queue(s, markdown.substring(s.consumed, ready))
             s.consumed = ready

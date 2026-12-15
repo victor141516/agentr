@@ -41,6 +41,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -190,12 +195,19 @@ fun Composer(
                                 } else false
                             },
                     ) else if (shown.text.isNotEmpty()) {
+                        // Up to six lines high; a longer transcription scrolls so its end (what is being said) stays visible.
+                        val scroll = rememberScrollState()
+                        LaunchedEffect(scroll) { snapshotFlow { scroll.maxValue }.collect { scroll.scrollTo(it) } }
+                        val style = MaterialTheme.typography.bodyLarge
+                        val maxHeight = with(LocalDensity.current) { (style.lineHeight * 6).toDp() }
                         Text(
                             shown.text,
-                            style = MaterialTheme.typography.bodyLarge,
+                            style = style,
                             color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 6,
-                            modifier = Modifier.semantics { contentDescription = "Transcripción" },
+                            modifier = Modifier
+                                .heightIn(max = maxHeight)
+                                .verticalScroll(scroll)
+                                .semantics { contentDescription = "Transcripción" },
                         )
                     }
                 }
