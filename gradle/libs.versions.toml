@@ -18,6 +18,7 @@ browser = "1.9.0"
 mediaCompat = "1.7.1"
 backdrop = "1.0.6"
 jmustache = "1.17"
+markdownRenderer = "0.38.1"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
@@ -45,6 +46,8 @@ androidx-media = { module = "androidx.media:media", version.ref = "mediaCompat" 
 kyant-backdrop = { module = "io.github.kyant0:backdrop", version.ref = "backdrop" }
 # Mustache renderer for the agent's instruction templates (assets/prompt). Pure Java, no runtime dependencies.
 jmustache = { module = "com.samskivert:jmustache", version.ref = "jmustache" }
+# Markdown viewer for .md files the agent delivers (Compose, Material 3). 0.38.x is built with Kotlin 2.2.
+markdown-renderer-m3 = { module = "com.mikepenz:multiplatform-markdown-renderer-m3", version.ref = "markdownRenderer" }
 shizuku-api = { module = "dev.rikka.shizuku:api", version.ref = "shizuku" }
 shizuku-provider = { module = "dev.rikka.shizuku:provider", version.ref = "shizuku" }
 # Unbundled: the OCR model is provided by Google Play services instead of shipping ~12 MB inside the APK.

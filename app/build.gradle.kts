@@ -83,6 +83,7 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.jmustache)
+    implementation(libs.markdown.renderer.m3)
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
     implementation(libs.mlkit.text)

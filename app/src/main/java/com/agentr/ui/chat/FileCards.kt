@@ -32,6 +32,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -117,6 +119,10 @@ private fun FileCard(path: String) {
     val file = remember(path) { File(path) }
     val exists = remember(path) { file.isFile }
     val mime = remember(path) { mimeFor(file) }
+    // Markdown and plain text open in Agentr's own viewer/editor; everything else with the system's apps.
+    val markdown = remember(path) { com.agentr.ui.components.isTextFile(file) }
+    var viewing by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    if (viewing) com.agentr.ui.components.MarkdownFileViewer(file) { viewing = false }
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -125,7 +131,7 @@ private fun FileCard(path: String) {
             onClickLabel = "Abrir",
             onLongClickLabel = "Compartir",
             onLongClick = { shareFile(context, file) },
-            onClick = { openFile(context, file) },
+            onClick = { if (markdown) viewing = true else openFile(context, file) },
         ),
     ) {
         Row(Modifier.padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
