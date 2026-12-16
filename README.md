@@ -19,7 +19,7 @@ Assistants answer questions. Agentr uses the phone: it opens apps, reads the scr
 ## Features
 
 - 🤖 Real control. Reads the screen, taps, types and swipes in any app, through the accessibility service or Shizuku.
-- 🧰 83 tools. Calls, SMS, WhatsApp, files, calendar, alarms, notifications, web, shell and more.
+- 🧰 86 tools. Calls, SMS, WhatsApp, files, calendar, alarms, notifications, web, shell and more.
 - 🔑 Your own accounts. Claude, ChatGPT or Gemini subscriptions, or API keys. Tokens stay encrypted on the phone.
 - 🎙️ Conversation mode. Talk to it hands free; it answers aloud as it writes, and stops when you talk over it.
 - 🫧 Floating bubble. Follow what it does over other apps, and reply by voice from there.

@@ -33,7 +33,8 @@ import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.longOrNull
 
 fun appTools(): List<AgentTool> = listOf(
-    listApps, launchApp, openUrl, startIntent, openSettings, appInfo, shareText, uninstallApp,
+    listApps, launchApp, listAppShortcuts, runAppShortcut, listAppActivities, openUrl, startIntent, openSettings, appInfo,
+    shareText, uninstallApp,
 )
 
 private val APPS = ToolCategory.APPS
