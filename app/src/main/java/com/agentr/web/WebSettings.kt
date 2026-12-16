@@ -107,7 +107,7 @@ class WebSettings(private val context: Context, private val graph: AppGraph) {
                 Field("claudeVoice", "Voz de Claude", null, "select", { JsonPrimitive(it.claudeVoice) }, { s, v -> s.copy(claudeVoice = v.str()) },
                     options = { com.agentr.voice.ClaudeTts.VOICES.map { it.id to it.label } }),
                 Field("ttsVoice", "Voz de Android", null, "select", { JsonPrimitive(it.ttsVoice) }, { s, v -> s.copy(ttsVoice = v.str()) },
-                    options = { listOf("" to "Predeterminada") + runBlocking { ReadAloud.voices(context) }.map { it.name to it.label } }),
+                    options = { listOf("" to "Predeterminada") + runBlocking { ReadAloud.voices(context) }.map { it.name to "${it.languageLabel} · ${it.label}" } }),
                 int("ttsRatePercent", "Velocidad de lectura (%)", null, 50, 250, { it.ttsRatePercent }, { copy(ttsRatePercent = it) }),
                 bool("ttsAutoRead", "Leer las respuestas en voz alta", null, { it.ttsAutoRead }, { copy(ttsAutoRead = it) }),
             ),

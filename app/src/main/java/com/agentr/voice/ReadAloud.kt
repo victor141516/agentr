@@ -14,7 +14,7 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 
 /** A voice offered in the settings. */
-data class TtsVoiceInfo(val name: String, val label: String, val network: Boolean)
+data class TtsVoiceInfo(val name: String, val label: String, val network: Boolean, val language: String = "es", val languageLabel: String = "Español")
 
 /**
  * Reads assistant answers aloud with the system text-to-speech engine. One engine for the whole app;
@@ -59,17 +59,35 @@ object ReadAloud {
         return if (deferred.await()) engine else { ready = null; tts = null; null }
     }
 
-    /** Spanish (then any) voices installed in the engine, best first. */
+    /**
+     * Voices installed in the engine, in every language: Spanish first, then by language name; within a language,
+     * Spain's voices first and offline before online. [language] is the ISO code, to group them in the settings.
+     */
     suspend fun voices(context: Context): List<TtsVoiceInfo> {
         val engine = engine(context) ?: return emptyList()
+        val es = Locale("es")
         val all = runCatching { engine.voices.orEmpty() }.getOrDefault(emptySet())
-            .filter { "notInstalled" !in it.features.orEmpty() && it.locale.language == "es" }
-        return all.sortedWith(compareBy<Voice>({ it.locale.country != "ES" }, { it.isNetworkConnectionRequired }, { it.name }))
-            .map { v ->
-                val region = if (v.locale.country == "ES") "España" else v.locale.getDisplayCountry(Locale("es"))
-                val id = v.name.substringAfter("-x-").substringBefore('-')
-                TtsVoiceInfo(v.name, "$region · voz ${id.uppercase()}${if (v.isNetworkConnectionRequired) " (en línea)" else ""}", v.isNetworkConnectionRequired)
-            }
+            .filter { "notInstalled" !in it.features.orEmpty() && it.locale.language.isNotEmpty() }
+        return all.sortedWith(
+            compareBy<Voice>(
+                { it.locale.language != "es" },
+                { it.locale.getDisplayLanguage(es).lowercase() },
+                { it.locale.country != "ES" },
+                { it.locale.getDisplayCountry(es) },
+                { it.isNetworkConnectionRequired },
+                { it.name },
+            ),
+        ).map { v ->
+            val region = if (v.locale.country == "ES") "España" else v.locale.getDisplayCountry(es).ifEmpty { v.locale.getDisplayLanguage(es) }
+            val id = v.name.substringAfter("-x-").substringBefore('-')
+            TtsVoiceInfo(
+                v.name,
+                "$region · voz ${id.uppercase()}${if (v.isNetworkConnectionRequired) " (en línea)" else ""}",
+                v.isNetworkConnectionRequired,
+                v.locale.language,
+                v.locale.getDisplayLanguage(es).replaceFirstChar { it.titlecase(es) },
+            )
+        }
     }
 
     /**

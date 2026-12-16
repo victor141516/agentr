@@ -5,6 +5,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material3.ListItem
@@ -24,6 +25,17 @@ import com.agentr.voice.TtsVoiceInfo
 import kotlinx.coroutines.launch
 
 private const val SAMPLE = "Hola. Así sonarán las respuestas de Agentr cuando las lea en voz alta."
+
+/** The preview phrase in the voice's own language (Spanish for the rest, which still shows the voice's timbre). */
+private fun sampleFor(language: String) = when (language) {
+    "en" -> "Hello. This is how Agentr will sound when it reads its answers aloud."
+    "fr" -> "Bonjour. Voici comment Agentr lira ses réponses à voix haute."
+    "de" -> "Hallo. So klingt Agentr, wenn es seine Antworten vorliest."
+    "it" -> "Ciao. Ecco come Agentr leggerà le sue risposte ad alta voce."
+    "pt" -> "Olá. É assim que o Agentr vai ler as respostas em voz alta."
+    "ca" -> "Hola. Així sonaran les respostes de l'Agentr quan les llegeixi en veu alta."
+    else -> SAMPLE
+}
 
 internal fun LazyListScope.readAloudSection(graph: AppGraph, settings: AppSettings) {
     sectionHeader("Lectura en voz alta")
@@ -88,13 +100,32 @@ internal fun LazyListScope.readAloudSection(graph: AppGraph, settings: AppSettin
         val scope = rememberCoroutineScope()
         var voices by remember { mutableStateOf<List<TtsVoiceInfo>?>(null) }
         LaunchedEffect(Unit) { voices = ReadAloud.voices(context) }
-        val list = voices
+        val all = voices
         when {
-            list == null -> ListItem(headlineContent = { Text("Cargando voces…") })
-            list.isEmpty() -> SettingsInfo(Icons.Outlined.RecordVoiceOver, "Sin voces en español", "Instala una voz en Ajustes de Android › Texto a voz.")
+            all == null -> ListItem(headlineContent = { Text("Cargando voces…") })
+            all.isEmpty() -> SettingsInfo(Icons.Outlined.RecordVoiceOver, "Sin voces", "Instala una voz en Ajustes de Android › Texto a voz.")
             else -> {
-                val selected = settings.ttsVoice.takeIf { name -> list.any { it.name == name } } ?: list.first().name
-                list.forEach { v ->
+                val selected = settings.ttsVoice.takeIf { name -> all.any { it.name == name } } ?: all.first().name
+                // Voices of many languages: pick the language first (starts at the saved voice's), then the voice.
+                val languages = remember(all) { all.map { it.language to it.languageLabel }.distinct() }
+                var language by remember(all) { mutableStateOf(all.first { it.name == selected }.language) }
+                var open by remember { mutableStateOf(false) }
+                androidx.compose.foundation.layout.Box {
+                    SettingsLink(
+                        icon = Icons.Outlined.Language,
+                        title = "Idioma de la voz",
+                        summary = languages.firstOrNull { it.first == language }?.second ?: language,
+                    ) { open = true }
+                    androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                        languages.forEach { (code, label) ->
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { Text(label + if (all.any { it.name == selected && it.language == code }) " ✓" else "") },
+                                onClick = { language = code; open = false },
+                            )
+                        }
+                    }
+                }
+                all.filter { it.language == language }.forEach { v ->
                     SettingsRadio(
                         title = v.label,
                         summary = if (v.network) "Más natural; necesita conexión" else "Funciona sin conexión",
@@ -102,7 +133,7 @@ internal fun LazyListScope.readAloudSection(graph: AppGraph, settings: AppSettin
                         icon = Icons.Outlined.RecordVoiceOver,
                     ) {
                         graph.updateSettings { it.copy(ttsVoice = v.name) }
-                        scope.launch { ReadAloud.speak(context, "preview", SAMPLE, v.name, settings.ttsRatePercent, preview = true) }
+                        scope.launch { ReadAloud.speak(context, "preview", sampleFor(v.language), v.name, settings.ttsRatePercent, preview = true) }
                     }
                 }
             }
