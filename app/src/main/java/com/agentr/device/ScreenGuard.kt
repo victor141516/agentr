@@ -50,14 +50,16 @@ object ScreenGuard {
                 shell.exec("input keyevent KEYCODE_WAKEUP", 5_000)
                 waitUntil(1_000) { awake(context) }
             }
-            if (locked(context)) {
+            val pin = context.graph.credentials.current.screenPin
+            val coloros = context.graph.settings.current.unlockMethod == com.agentr.core.settings.UnlockMethod.COLOROS_SLIDE
+            // ColorOS: dismiss-keyguard brings no PIN pad and only costs time before the screen dims; go straight to it.
+            if (locked(context) && !(coloros && secure(context) && !pin.isNullOrEmpty())) {
                 // Works when the keyguard is not secure or a trust agent (Smart Lock) keeps the phone unlocked;
                 // on a secure keyguard it brings up the PIN pad (on stock Android; not on ColorOS).
                 shell.exec("wm dismiss-keyguard", 5_000)
                 waitUntil(1_500) { !locked(context) }
                 trace("dismiss-keyguard: ${if (locked(context)) "sigue bloqueado" else "desbloqueado"}")
             }
-            val pin = context.graph.credentials.current.screenPin
             if (locked(context) && secure(context) && !pin.isNullOrEmpty()) {
                 when (context.graph.settings.current.unlockMethod) {
                     com.agentr.core.settings.UnlockMethod.STANDARD -> unlockWithPin(context, shell, pin)
@@ -103,18 +105,16 @@ object ScreenGuard {
     private suspend fun unlockColorOs(context: Context, shell: PrivilegedShell, pin: String) {
         val m = context.resources.displayMetrics
         val x = m.widthPixels / 2
-        delay(2_000)
-        shell.exec("input swipe $x ${m.heightPixels * 92 / 100} $x ${m.heightPixels * 32 / 100} 800", 5_000)
-        trace("ColorOS: deslizado hacia arriba")
-        delay(2_000)
-        val keys = pin.mapNotNull { c -> if (c.isDigit()) "input keyevent KEYCODE_$c" else null }
-        if (keys.size != pin.length) {
-            // A password with letters: type it as text.
-            shell.exec("input text '${pin.replace("'", "'\\''")}'", 5_000)
-        } else {
-            shell.exec(keys.joinToString("; sleep 0.2; "), 10_000)
-        }
-        trace("ColorOS: PIN pulsado (${pin.length} teclas)")
+        // One shell call for the whole sequence (each call costs ~1 s, and the PIN screen dims fast): wake, swipe up
+        // slowly to bring the pad, then each digit as a key. A password with letters is typed as text.
+        val digits = pin.all { it.isDigit() }
+        val typing = if (digits) pin.map { "input keyevent KEYCODE_$it" }.joinToString("; sleep 0.2; ")
+        else "input text '${pin.replace("'", "'\\''")}'"
+        val script = "input keyevent KEYCODE_WAKEUP; sleep 1; " +
+            "input swipe $x ${m.heightPixels * 92 / 100} $x ${m.heightPixels * 32 / 100} 600; sleep 0.8; " +
+            typing
+        shell.exec(script, 15_000)
+        trace("ColorOS: deslizado y PIN pulsado (${pin.length} teclas, una sola orden)")
         if (!waitUntil(2_000) { !locked(context) }) {
             shell.exec("input keyevent KEYCODE_ENTER", 5_000)
             waitUntil(2_000) { !locked(context) }
