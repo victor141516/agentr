@@ -55,9 +55,27 @@ Revisado el binario de Claude Code 2.1.348 (paquete `@anthropic-ai/claude-code-l
 - `/api/ws/voice/webrtc/app/organizations/…/agent_chat`: llamada de voz en tiempo real por WebRTC («voice_call», «voicebox»). La voz es la respuesta de su propio modelo, no lee un texto dado; protocolo interno sin documentar.
 - Ningún endpoint de texto a voz ni proveedores (ElevenLabs, Cartesia…).
 
-El «Leer en voz alta» de la app y la web de Claude es interno de claude.ai, sin API pública. Conclusión: no hay TTS de texto arbitrario con la cuenta de Claude. Los «Claude Code TTS» que circulan son complementos de terceros con la voz del sistema o servicios ajenos.
+Los «Claude Code TTS» que circulan son complementos de terceros con la voz del sistema o servicios ajenos.
 
-Decisión de Víctor: las voces locales no le convencen (y gastarían más batería que la nativa). Siguiente paso: solo Gemini TTS.
+Decisión de Víctor: las voces locales no le convencen (y gastarían más batería que la nativa).
+
+## Voz de Claude: el «Leer en voz alta» de la app de Claude (16-dic-2026, probado)
+
+Sacado de la app de Android `com.anthropic.claude` (jadx de `classes3/6/7.dex`) y probado contra el servidor con el token OAuth de Claude Code que ya usa el dictado. **Lee texto arbitrario**: no pide id de mensaje ni de conversación.
+
+- **URL**: `wss://api.anthropic.com/api/ws/text_to_speech/text_stream?voice=<voz>`. Cabeceras como el dictado (`Authorization: Bearer …`, `User-Agent: claude-cli/…`, `x-app: cli`). La app también manda `x-organization-uuid`; no hace falta.
+- **Voces** (`voice=`): `airy`, `glassy`, `rounded` (mujer, ~200-250 Hz) y `buttery`, `mellow` (hombre, ~100 Hz). Sin parámetro o con un nombre desconocido: una masculina por defecto. `voice_id=` en la URL no hace nada (es el nombre del campo de analítica).
+- **Cliente → servidor** (JSON de texto, discriminador `type`):
+  - `{"type":"text_chunk","text":"…"}` (opcional `reply_opening`, sin probar). Se puede mandar en trozos según llega el texto.
+  - `{"type":"set_playback_speed","speed":1.5}` en cualquier momento: el servidor genera el audio más rápido o lento (1,5 → 0,68× de duración; 0,7 → 1,48×).
+  - `{ "type": "close_stream" }` cuando no queda texto.
+  - `{"type":"KeepAlive"}` (responde `KeepAliveAck`) para conexiones largas, como el dictado.
+- **Servidor → cliente**: audio binario PCM16 mono a **16 kHz**, en trozos (~100 ms); `{"type":"SpeechCheckpoint","resume_token":…}` (reanudar); `{"type":"SpeechComplete","audio_sent_ms":N}` al final; `{"type":"SpeechError","error_code":…,"limit":…}` (límites de uso); `{"type":"error","error":{"type":…,"details":{"error_code":…}}}`.
+- **Latencia**: primer audio ~0,2-0,3 s tras el primer trozo de texto, y genera más rápido que tiempo real. Con texto en trozos cada 0,7 s el audio va siguiendo al texto: encaja con la lectura frase a frase del modo conversación.
+- **Tamaño**: ~2 900 caracteres de una vez → 176 s de audio sin errores.
+- Sin documentar: Anthropic puede cambiarlo o limitarlo. Una sonda de depuración (`TtsProbeReceiver`, solo build debug) sirvió para probarlo y se ha quitado.
+
+**Siguiente paso propuesto**: proveedor «Claude» en `ReadAloud` (un WebSocket por respuesta, `text_chunk` por frase, `close_stream` al acabar; audio con `AudioTrack` como audio de llamada para no perder la cancelación de eco), con selector de voz y velocidad; el motor de Android como respaldo sin cuenta o sin red. La web lo reutiliza: el móvil manda el PCM al navegador.
 
 ## Recomendación inicial
 
