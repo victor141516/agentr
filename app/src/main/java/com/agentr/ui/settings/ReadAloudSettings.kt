@@ -10,6 +10,7 @@ import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,6 +44,44 @@ internal fun LazyListScope.readAloudSection(graph: AppGraph, settings: AppSettin
             step = 10,
             label = { "${it}%" },
         ) { v -> graph.updateSettings { it.copy(ttsRatePercent = v) } }
+    }
+    item(key = "tts_provider") {
+        val signedIn = graph.auth.state.collectAsState().value.claude != null
+        com.agentr.core.settings.TtsProvider.entries.forEach { p ->
+            SettingsRadio(
+                title = if (p == com.agentr.core.settings.TtsProvider.CLAUDE) "Voz de Claude" else "Voz de Android",
+                summary = when {
+                    p == com.agentr.core.settings.TtsProvider.ANDROID -> "El motor de texto a voz del móvil. Funciona sin conexión."
+                    signedIn -> "La voz de la app de Claude, con tu cuenta de Claude. Más natural; lee cualquier idioma. Necesita conexión."
+                    else -> "Inicia sesión con tu cuenta de Claude para usarla."
+                },
+                selected = settings.ttsProvider == p,
+                enabled = p == com.agentr.core.settings.TtsProvider.ANDROID || signedIn,
+                icon = Icons.Outlined.RecordVoiceOver,
+            ) { graph.updateSettings { it.copy(ttsProvider = p) } }
+        }
+    }
+    if (settings.ttsProvider == com.agentr.core.settings.TtsProvider.CLAUDE) {
+        item(key = "claude_voices") {
+            val context = LocalContext.current
+            val scope = rememberCoroutineScope()
+            com.agentr.voice.ClaudeTts.VOICES.forEach { v ->
+                SettingsRadio(
+                    title = v.label,
+                    summary = null,
+                    selected = settings.claudeVoice == v.id,
+                    icon = Icons.Outlined.RecordVoiceOver,
+                ) {
+                    graph.updateSettings { it.copy(claudeVoice = v.id) }
+                    // Preview with the new voice (the settings write may not have landed yet).
+                    scope.launch {
+                        kotlinx.coroutines.delay(150)
+                        ReadAloud.speak(context, "preview", SAMPLE, settings.ttsVoice, settings.ttsRatePercent, preview = true)
+                    }
+                }
+            }
+        }
+        return
     }
     item(key = "tts_voices") {
         val context = LocalContext.current

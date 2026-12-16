@@ -36,6 +36,13 @@ enum class ControlMode(val label: String) {
     SHIZUKU("Shizuku / ADB"),
 }
 
+/** Who reads aloud: the Android engine, or Claude's voice with the Claude account. */
+@Serializable
+enum class TtsProvider(val label: String) {
+    ANDROID("Android"),
+    CLAUDE("Claude"),
+}
+
 /** Who turns dictated speech into text. The cloud engines reuse the signed-in subscription. */
 @Serializable
 enum class VoiceEngine(val label: String) {
@@ -93,6 +100,10 @@ data class AppSettings(
     val microphone: String = "",
     /** Read-aloud voice name from the system TTS engine (empty = the engine's default Spanish voice). */
     val ttsVoice: String = "",
+    /** Who reads aloud: the Android engine or Claude's voice (needs the Claude account; Android is the fallback). */
+    val ttsProvider: TtsProvider = TtsProvider.ANDROID,
+    /** Claude voice: airy, buttery, glassy, mellow or rounded. */
+    val claudeVoice: String = "buttery",
     /** Speech rate in percent (100 = normal). */
     val ttsRatePercent: Int = 100,
     /** Read every new answer aloud when the agent finishes (only while the chat is on screen). */

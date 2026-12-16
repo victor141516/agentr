@@ -148,6 +148,11 @@ class WebVoice(private val context: Context, private val graph: AppGraph) {
     suspend fun synthesize(markdown: String): ByteArray? = mutex.withLock {
         val text = SpeechText.clean(markdown).take(3_500)
         if (text.isBlank()) return null
+        // Claude's voice when chosen; Android's engine if not, or if it fails.
+        val st = graph.settings.current
+        if (st.ttsProvider == com.agentr.core.settings.TtsProvider.CLAUDE && com.agentr.voice.ClaudeTts.available(graph)) {
+            com.agentr.voice.ClaudeTts.synthesize(graph, text, st.claudeVoice, st.ttsRatePercent)?.let { return com.agentr.voice.ClaudeTts.wav(it) }
+        }
         val engine = engineTts() ?: return null
         val s = graph.settings.current
         val voice = runCatching { engine.voices.orEmpty() }.getOrDefault(emptySet<Voice>())

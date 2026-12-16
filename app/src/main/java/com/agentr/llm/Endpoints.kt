@@ -16,6 +16,9 @@ class Endpoints(settings: AppSettings) {
     /** Claude Code's dictation WebSocket (PCM in, live transcript out). */
     val claudeVoiceStream = anthropicApi.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://") +
         "/api/ws/speech_to_text/voice_stream"
+    /** The Claude app's read-aloud WebSocket (text in, 16 kHz PCM16 out); see docs/tts-providers.md. */
+    val claudeTextToSpeech = anthropicApi.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://") +
+        "/api/ws/text_to_speech/text_stream"
     /** Gemini Developer API (API keys). */
     val geminiApi = mock?.let { "$it/gemini" } ?: "https://generativelanguage.googleapis.com"
     /** Gemini Code Assist, the backend behind the Gemini CLI's "Login with Google" (Google One AI Pro/Ultra plans). */

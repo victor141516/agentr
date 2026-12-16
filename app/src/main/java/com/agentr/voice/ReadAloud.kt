@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 /** A voice offered in the settings. */
@@ -81,6 +82,13 @@ object ReadAloud {
         context: Context, key: String, markdown: String, voiceName: String, ratePercent: Int,
         preview: Boolean = false, language: Locale? = null,
     ): Boolean {
+        // Claude's voice when chosen and signed in (it reads any language by itself); Android otherwise or on failure.
+        claude(context)?.let { (graph, voice) ->
+            val text = if (preview) markdown else SpeechText.clean(markdown)
+            if (text.isBlank()) return true
+            stopAll()
+            if (claudeSpeak(graph, key, voice, ratePercent) { it.say(text); it.finish() }) return true
+        }
         val engine = engine(context) ?: return false
         val chunks = SpeechText.chunks(if (preview) markdown else SpeechText.clean(markdown))
         if (chunks.isEmpty()) return true
@@ -112,10 +120,52 @@ object ReadAloud {
     }
 
     fun stop() {
-        stream = null
-        tts?.stop()
+        stopAll()
         _voiceBusy.value = false
         _speaking.value = null
+    }
+
+    private fun stopAll() {
+        stream = null
+        tts?.stop()
+        claudeSession?.stop()
+        claudeSession = null
+    }
+
+    // ---- Claude's voice ----------------------------------------------------------------------------------------
+
+    @Volatile private var claudeSession: ClaudeTts.Session? = null
+
+    /** The graph and Claude voice when the Claude provider is chosen and usable; null to use Android. */
+    private fun claude(context: Context): Pair<com.agentr.AppGraph, String>? {
+        val graph = (context.applicationContext as? com.agentr.AgentrApp)?.graph ?: return null
+        val s = graph.settings.current
+        if (s.ttsProvider != com.agentr.core.settings.TtsProvider.CLAUDE || !ClaudeTts.available(graph)) return null
+        return graph to s.claudeVoice
+    }
+
+    /** Opens a Claude reading for [key], runs [feed] on it and keeps [speaking]/[voiceBusy] in step; false if it cannot open. */
+    private suspend fun claudeSpeak(graph: com.agentr.AppGraph, key: String, voice: String, ratePercent: Int, feed: (ClaudeTts.Session) -> Unit): Boolean {
+        val session = ClaudeTts.Session(graph, voice, ratePercent, callAudio)
+        session.onFirstAudio = { _voiceBusy.value = true; VoiceTrace.mark("tts_playing", "Claude") }
+        _speaking.value = key
+        claudeSession = session
+        if (!session.open()) {
+            if (claudeSession === session) claudeSession = null
+            _speaking.value = null
+            VoiceTrace.mark("tts_fallback", "Claude no disponible: voz de Android")
+            return false
+        }
+        feed(session)
+        graph.scope.launch {
+            session.done.await()
+            if (claudeSession === session) {
+                claudeSession = null
+                _voiceBusy.value = false
+                if (_speaking.value == key) _speaking.value = null
+            }
+        }
+        return true
     }
 
     // ---- Streaming: read a reply while it is still being written --------------------------------------------
@@ -129,6 +179,10 @@ object ReadAloud {
 
     /** Starts reading [key] in pieces: queue each with [say] as it is written and close it with [endStream]. */
     suspend fun beginStream(context: Context, key: String, voiceName: String, ratePercent: Int): Boolean {
+        claude(context)?.let { (graph, voice) ->
+            stopAll()
+            if (claudeSpeak(graph, key, voice, ratePercent) {}) { stream = Stream(key); return true }
+        }
         val engine = engine(context) ?: return false
         engine.stop()
         val voice = runCatching { engine.voices.orEmpty() }.getOrDefault(emptySet())
@@ -145,6 +199,11 @@ object ReadAloud {
     /** Queues [markdown] (cleaned for speech) after whatever [key] is already reading. */
     fun say(key: String, markdown: String) {
         val s = stream?.takeIf { it.key == key } ?: return
+        claudeSession?.let { session ->
+            val text = SpeechText.clean(markdown)
+            if (text.isNotBlank()) { s.utterances++; VoiceTrace.mark("tts_queue", "Claude: ${text.take(60)}"); session.say(text + " ") }
+            return
+        }
         val engine = tts ?: return
         for (chunk in SpeechText.chunks(SpeechText.clean(markdown))) {
             val id = "${s.key}#${s.utterances++}"
@@ -158,6 +217,11 @@ object ReadAloud {
     fun endStream(key: String) {
         val s = stream?.takeIf { it.key == key } ?: return
         stream = null
+        claudeSession?.let { session ->
+            // Nothing was said: end now; otherwise [speaking] clears when the last audio has played.
+            if (s.utterances == 0) { session.stop(); claudeSession = null; _speaking.value = null } else session.finish()
+            return
+        }
         // Nothing was ever queued, or the voice already went through every piece.
         if (s.utterances == 0 || lastUtterance == null || lastDone == lastUtterance) _speaking.value = null
     }
