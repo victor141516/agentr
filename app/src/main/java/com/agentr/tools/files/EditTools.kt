@@ -135,13 +135,15 @@ internal val editFile = tool(
     description = "Edit part of a text file by exact string replacement, without rewriting the whole file. old_string must match the file " +
         "exactly (whitespace and indentation included) and be unique unless replace_all=true; include a few surrounding lines to make " +
         "it unique. Pass several changes in 'edits' (applied in order, all or nothing). Use new_string='' to delete. Prefer this over " +
-        "write_file for changes to existing files. Returns the edited regions with line numbers.",
+        "write_file for changes to existing files. Returns only how many replacements were made; set show_result=true to also " +
+        "get the edited regions with line numbers (to check indentation or context).",
     parameters = schema {
         string("path", "Absolute path, or relative to shared storage (/storage/emulated/0)", required = true)
         string("old_string", "Exact text to replace")
         string("new_string", "Replacement text (empty to delete)")
         boolean("replace_all", "Replace every occurrence instead of requiring a unique match")
         add("edits", false, editItemsSchema)
+        boolean("show_result", "Also return the edited regions with line numbers (default false)")
     },
     risk = ToolRisk.SENSITIVE,
     summary = { a -> "Editar ${a.str("path")}" },
@@ -161,9 +163,11 @@ internal val editFile = tool(
             t.err("Could not write '${t.file.path}': ${ex.message}. Nothing was changed.")
         }
         ok(buildString {
-            append("Edited ${t.file.path}: ${applied.replacements} replacement(s) in ${edits.size} edit(s).")
-            val lines = applied.text.split('\n')
-            lineRanges(applied.text, applied.regions, lines.lastIndex).forEach { append("\n\n").append(snippet(lines, it)) }
+            append("OK, ${applied.replacements} replacement(s) in ${edits.size} edit(s): ${t.file.path}")
+            if (args.bool("show_result") == true) {
+                val lines = applied.text.split('\n')
+                lineRanges(applied.text, applied.regions, lines.lastIndex).forEach { append("\n\n").append(snippet(lines, it)) }
+            }
         }).withNote(t.info)
     }
 }

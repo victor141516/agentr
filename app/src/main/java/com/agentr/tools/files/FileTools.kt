@@ -153,7 +153,7 @@ private val readFile = tool(
         string("path", PATH_HELP, required = true)
         integer("offset", "First line to read, 1-based (default 1)")
         integer("limit", "Maximum lines to read (default 500)")
-        integer("max_chars", "Maximum characters returned (default 20000)")
+        integer("max_chars", "Maximum characters returned (default 12000)")
         boolean("line_numbers", "Prefix each line with its number (default true)")
     },
     summary = { a -> "Leer ${a.str("path")}" },
@@ -177,7 +177,7 @@ private val readFile = tool(
     if (e.size > MAX_READ_BYTES) t.err("'${t.file.path}' is too large (${formatBytes(e.size)}). Use run_shell with sed -n, head or tail.")
     val offset = (args.int("offset") ?: 1).coerceAtLeast(1)
     val limit = (args.int("limit") ?: 500).coerceIn(1, 100_000)
-    val maxChars = (args.int("max_chars") ?: 20_000).coerceIn(100, 500_000)
+    val maxChars = (args.int("max_chars") ?: 12_000).coerceIn(100, 500_000)
     val numbered = args.bool("line_numbers") ?: true
     io {
         val bytes = try { withFallback(t.fs) { it.read(t.path) } } catch (ex: IOException) {

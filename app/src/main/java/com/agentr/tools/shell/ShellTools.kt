@@ -21,7 +21,7 @@ import java.io.IOException
 
 fun shellTools(): List<AgentTool> = listOf(runShell, shellOutput, shellKill, shellJobs)
 
-private const val OUTPUT_LIMIT = 12_000
+private const val OUTPUT_LIMIT = 8_000
 /** Tool calls are cut at 180 s by the agent loop, so a single call never waits longer than this. */
 private const val MAX_WAIT_S = 150
 private val SHELL = ToolCategory.SHELL

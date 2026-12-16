@@ -462,6 +462,18 @@ class AgentManager(private val graph: AppGraph) {
         } else messages.dropLast(1) + last.copy(parts = last.parts + Part.Text("\n\n" + text))
     }
 
+    /**
+     * Safety net for every tool result: past [MAX_TOOL_OUTPUT] characters keep the start and, mostly, the end (where
+     * errors and conclusions usually are). Each result stays in the context for the rest of the conversation, so a
+     * stray huge dump costs on every later request. Tools with their own tighter limits are unaffected.
+     */
+    private fun capOutput(text: String): String {
+        if (text.length <= MAX_TOOL_OUTPUT) return text
+        val head = MAX_TOOL_OUTPUT / 3
+        val tail = MAX_TOOL_OUTPUT - head
+        return text.take(head) + "\n\n… [${text.length - head - tail} characters omitted: narrow the request (filter, offset, limit) to see them] …\n\n" + text.takeLast(tail)
+    }
+
     private fun voiceReminder(conversationId: String, messages: List<ChatMessage>): List<ChatMessage> {
         if (com.agentr.voice.ConversationMode.activeConversationId != conversationId) return messages
         val last = messages.lastOrNull()?.takeIf { it.role == Role.USER } ?: return messages
@@ -579,7 +591,7 @@ class AgentManager(private val graph: AppGraph) {
             val context = ToolContext(graph.app, graph, id, settings, call.id)
             val out = if (tool.waitsForUser) tool.run(args, context) else withTimeout(TOOL_TIMEOUT_MS) { tool.run(args, context) }
             Part.ToolResult(
-                call.id, call.name, out.text, out.images.map { it.absolutePath }, out.isError,
+                call.id, call.name, capOutput(out.text), out.images.map { it.absolutePath }, out.isError,
                 if (out.isError) ToolStatus.ERROR else ToolStatus.DONE, elapsed(),
                 files = out.files.map { it.absolutePath },
             )
@@ -625,6 +637,8 @@ class AgentManager(private val graph: AppGraph) {
         const val DEFAULT_TITLE = "Nueva conversación"
         private const val MAX_RETRIES = 3
         private const val TOOL_TIMEOUT_MS = 180_000L
+        /** Characters of a tool result kept in the conversation (see [capOutput]). */
+        private const val MAX_TOOL_OUTPUT = 16_000
 
         fun autoTitle(text: String, hasImages: Boolean): String {
             val line = text.trim().lineSequence().firstOrNull()?.trim().orEmpty()

@@ -187,13 +187,13 @@ private val fetchUrl = tool(
     description = "Download a web page or API response (HTTP GET, follows redirects). HTML is converted to readable text with its title; JSON and plain text are returned as-is. Use it to read articles, documentation or results found with web_search.",
     parameters = schema {
         string("url", "URL to fetch", required = true)
-        integer("max_chars", "Maximum characters returned (default 20000)")
+        integer("max_chars", "Maximum characters returned (default 12000)")
         integer("offset", "Skip this many characters of the extracted text (to continue a long page)")
         boolean("raw", "Return the raw HTML instead of extracted text")
     },
     summary = { a -> "Leer ${a.str("url")}" },
 ) { args ->
-    val maxChars = (args.int("max_chars") ?: 20_000).coerceIn(500, 200_000)
+    val maxChars = (args.int("max_chars") ?: 12_000).coerceIn(500, 200_000)
     val offset = (args.int("offset") ?: 0).coerceAtLeast(0)
     val raw = args.bool("raw") ?: false
     val request = request(args.reqStr("url"))
