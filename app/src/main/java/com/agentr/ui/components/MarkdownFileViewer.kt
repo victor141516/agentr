@@ -115,8 +115,15 @@ fun MarkdownFileViewer(file: File, onDismiss: () -> Unit) {
         }
     }
 
+    // The Glass style makes surface colours transparent inside its pages; this sheet must be opaque, so it takes the
+    // real surface colour back (kept in LocalGlassSurface) and restores it for its content.
+    val glassSurface = com.agentr.ui.glass.LocalGlassSurface.current
+    val surface = if (glassSurface != androidx.compose.ui.graphics.Color.Unspecified) glassSurface else MaterialTheme.colorScheme.surface
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+     MaterialTheme(colorScheme = MaterialTheme.colorScheme.copy(surface = surface, background = surface)) {
+      androidx.compose.material3.Surface(color = surface, modifier = Modifier.fillMaxSize()) {
         Scaffold(
+            containerColor = MaterialTheme.colorScheme.surface,
             topBar = {
                 TopAppBar(
                     title = {
@@ -164,17 +171,34 @@ fun MarkdownFileViewer(file: File, onDismiss: () -> Unit) {
                     Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
+                    val typography = readableTypography()
                     blocks(text).forEach { b ->
                         when (b) {
-                            is Block.Text -> Markdown(b.markdown, modifier = Modifier.fillMaxWidth())
+                            is Block.Text -> Markdown(b.markdown, modifier = Modifier.fillMaxWidth(), typography = typography)
                             is Block.Task -> TaskRow(b) { text = toggle(text, b.line) }
                         }
                     }
                 }
             }
         }
+      }
+     }
     }
 }
+
+/** Heading sizes for reading on a phone (the library's defaults use the display styles, far too big). */
+@Composable
+private fun readableTypography() = com.mikepenz.markdown.m3.markdownTypography(
+    h1 = MaterialTheme.typography.headlineSmall,
+    h2 = MaterialTheme.typography.titleLarge,
+    h3 = MaterialTheme.typography.titleMedium,
+    h4 = MaterialTheme.typography.titleSmall,
+    h5 = MaterialTheme.typography.titleSmall,
+    h6 = MaterialTheme.typography.titleSmall,
+    text = MaterialTheme.typography.bodyLarge,
+    paragraph = MaterialTheme.typography.bodyLarge,
+    code = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+)
 
 @Composable
 private fun TaskRow(task: Block.Task, onToggle: () -> Unit) {
