@@ -42,6 +42,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
+import com.agentr.graph
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -242,9 +246,7 @@ fun Composer(
                     } else if (dictation != null) {
                         DictationButton(dictation, onFinishDictation)
                     } else {
-                        IconButton(onClick = onVoice) {
-                            Icon(Icons.Rounded.Mic, contentDescription = "Dictar por voz")
-                        }
+                        MicButton(onVoice)
                     }
                 }
                 // While the agent works, a written message can be queued for when it finishes its current step.
@@ -296,6 +298,62 @@ private fun Modifier.acceptSuggestionOnDoubleTap(enabled: Boolean, onAccept: () 
             } else lastUp = up.uptimeMillis
         }
     }
+
+/**
+ * The dictation button. A long press opens the list of connected microphones to choose the one used by dictation
+ * and the conversation mode; with the Android engine (which cannot pick one) it only explains that.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun MicButton(onVoice: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val graph = context.graph
+    val settings by graph.settings.settings.collectAsStateWithLifecycle()
+    var menu by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<List<com.agentr.voice.Microphones.Mic>?>(null) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    Box {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(48.dp)
+                .clip(androidx.compose.foundation.shape.CircleShape)
+                .combinedClickable(
+                    onClickLabel = "Dictar por voz",
+                    onLongClickLabel = "Elegir micrófono",
+                    onClick = onVoice,
+                    onLongClick = {
+                        haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                        val engine = settings.voiceEngine
+                        if (engine == com.agentr.core.settings.VoiceEngine.SYSTEM) {
+                            android.widget.Toast.makeText(
+                                context, "Elegir el micrófono no está disponible con el motor de transcripción ${engine.label}", android.widget.Toast.LENGTH_LONG,
+                            ).show()
+                        } else {
+                            menu = com.agentr.voice.Microphones.available(context)
+                        }
+                    },
+                ),
+        ) {
+            Icon(Icons.Rounded.Mic, contentDescription = "Dictar por voz")
+        }
+        androidx.compose.material3.DropdownMenu(expanded = menu != null, onDismissRequest = { menu = null }) {
+            val chosen = com.agentr.voice.Microphones.resolve(context, settings.microphone).key
+            menu?.forEach { mic ->
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text(mic.label) },
+                    leadingIcon = {
+                        androidx.compose.material3.RadioButton(selected = mic.key == chosen, onClick = null)
+                    },
+                    onClick = {
+                        menu = null
+                        scope.launch { graph.settings.update { it.copy(microphone = mic.key) } }
+                    },
+                )
+            }
+        }
+    }
+}
 
 /** The queued message, first line only and in smaller type, with a button to take it back into the field. */
 @Composable

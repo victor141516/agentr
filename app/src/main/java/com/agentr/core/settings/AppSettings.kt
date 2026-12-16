@@ -86,6 +86,11 @@ data class AppSettings(
     val memoryEnabled: Boolean = true,
     /** Speech-to-text used for dictation (chat microphone and the floating bubble). */
     val voiceEngine: VoiceEngine = VoiceEngine.SYSTEM,
+    /**
+     * Microphone chosen for dictation and the conversation mode, as "type|name" (AudioDeviceInfo type and product
+     * name, stable across reconnections). Empty = the phone's own. When it is not connected the phone's is used.
+     */
+    val microphone: String = "",
     /** Read-aloud voice name from the system TTS engine (empty = the engine's default Spanish voice). */
     val ttsVoice: String = "",
     /** Speech rate in percent (100 = normal). */

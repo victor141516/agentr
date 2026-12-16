@@ -45,6 +45,12 @@ object AudioRoute {
     fun enterCall(context: Context) {
         val am = context.getSystemService(AudioManager::class.java)
         am.mode = AudioManager.MODE_IN_COMMUNICATION
+        // A chosen Bluetooth microphone (headset, car) carries the call both ways: route the call to it.
+        val chosen = Microphones.resolve(context, context.applicationContext.let { (it as com.agentr.AgentrApp).graph.settings.current.microphone })
+        if (chosen.bluetooth) {
+            am.availableCommunicationDevices.firstOrNull { it.type == chosen.device?.type && it.productName == chosen.device?.productName }
+                ?.let { am.setCommunicationDevice(it) }
+        }
         val current = am.communicationDevice
         if (current == null || current.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE) {
             am.availableCommunicationDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }

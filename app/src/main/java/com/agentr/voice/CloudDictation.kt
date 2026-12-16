@@ -163,14 +163,27 @@ class CloudDictation(
                 record.release()
                 throw DictationException("No se pudo abrir el micrófono.")
             }
-            // In the car, prefer the car's own microphone (Bluetooth hands-free): it sits by the driver and the car
-            // cancels its own speakers' echo; the phone's mic in a holder or pocket hears the speakers loudly.
-            val carMic = if (AudioRoute.external(graph.app)) {
-                graph.app.getSystemService(android.media.AudioManager::class.java)
-                    .getDevices(android.media.AudioManager.GET_DEVICES_INPUTS)
+            // The microphone the user chose (long press on the mic button), when connected. Without a choice, in the
+            // car prefer the car's own microphone (Bluetooth hands-free): it sits by the driver and the car cancels its
+            // own speakers' echo; the phone's mic in a holder or pocket hears the speakers loudly.
+            val am = graph.app.getSystemService(android.media.AudioManager::class.java)
+            val chosen = Microphones.resolve(graph.app, graph.settings.current.microphone)
+            val carMic = chosen.device ?: if (graph.settings.current.microphone.isEmpty() && AudioRoute.external(graph.app)) {
+                am.getDevices(android.media.AudioManager.GET_DEVICES_INPUTS)
                     .firstOrNull { it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO || it.type == android.media.AudioDeviceInfo.TYPE_BUS }
             } else null
             if (carMic != null) runCatching { record.preferredDevice = carMic }
+            // A Bluetooth microphone only records in communication mode (hands-free profile). The conversation mode is
+            // already in it; a plain dictation enters it just while recording.
+            val btCall = carMic != null && carMic.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO && am.mode != android.media.AudioManager.MODE_IN_COMMUNICATION
+            if (btCall) {
+                am.mode = android.media.AudioManager.MODE_IN_COMMUNICATION
+                am.availableCommunicationDevices.firstOrNull { it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO && it.productName == carMic.productName }
+                    ?.let { am.setCommunicationDevice(it) }
+            } else if (carMic != null && am.mode == android.media.AudioManager.MODE_IN_COMMUNICATION && carMic.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO) {
+                am.availableCommunicationDevices.firstOrNull { it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO && it.productName == carMic.productName }
+                    ?.let { am.setCommunicationDevice(it) }
+            }
             val aec = if (echoCancel && android.media.audiofx.AcousticEchoCanceler.isAvailable()) {
                 runCatching { android.media.audiofx.AcousticEchoCanceler.create(record.audioSessionId)?.apply { enabled = true } }.getOrNull()
             } else null
@@ -180,7 +193,7 @@ class CloudDictation(
                     "mic_recording",
                     listOfNotNull(
                         if (echoCancel) "con cancelación de eco (${aec != null})" else null,
-                        carMic?.let { "micrófono: ${it.productName} (tipo ${it.type})" },
+                        carMic?.let { "micrófono: ${it.productName} (tipo ${it.type})" } ?: "micrófono del móvil",
                         if (AudioRoute.external(graph.app)) "altavoces externos" else null,
                     ).joinToString(", "),
                 )
@@ -204,6 +217,7 @@ class CloudDictation(
                 runCatching { record.stop() }
                 record.release()
                 _level.value = 0f
+                if (btCall) runCatching { am.clearCommunicationDevice(); am.mode = android.media.AudioManager.MODE_NORMAL }
             }
         }
 
