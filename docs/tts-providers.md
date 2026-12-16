@@ -48,6 +48,17 @@ Conclusiones:
 - Para integrarlo: la librería de sherpa-onnx para Android (`OfflineTts` con `OfflineTtsVitsModelConfig(model, tokens, dataDir)`; `generateWithConfigAndCallback` da las muestras en float). Los modelos se descargan aparte a `filesDir`, no van en el APK.
 - Alternativa sin código: el APK oficial «sherpa-onnx TTS engine» con la voz incluida se registra como motor de Android y `ReadAloud` lo usaría tal cual.
 
+## ¿Y la voz de Claude? (16-dic-2026)
+
+Revisado el binario de Claude Code 2.1.348 (paquete `@anthropic-ai/claude-code-linux-arm64-musl`, cadenas del ejecutable):
+- `/api/ws/speech_to_text/voice_stream`: solo entrada de voz (dictado). Ya lo usa `CloudDictation`.
+- `/api/ws/voice/webrtc/app/organizations/…/agent_chat`: llamada de voz en tiempo real por WebRTC («voice_call», «voicebox»). La voz es la respuesta de su propio modelo, no lee un texto dado; protocolo interno sin documentar.
+- Ningún endpoint de texto a voz ni proveedores (ElevenLabs, Cartesia…).
+
+El «Leer en voz alta» de la app y la web de Claude es interno de claude.ai, sin API pública. Conclusión: no hay TTS de texto arbitrario con la cuenta de Claude. Los «Claude Code TTS» que circulan son complementos de terceros con la voz del sistema o servicios ajenos.
+
+Decisión de Víctor: las voces locales no le convencen (y gastarían más batería que la nativa). Siguiente paso: solo Gemini TTS.
+
 ## Recomendación inicial
 
 1. Gemini TTS con la clave de Gemini que ya existe: mejor calidad sin cuentas nuevas y con capa gratuita.
