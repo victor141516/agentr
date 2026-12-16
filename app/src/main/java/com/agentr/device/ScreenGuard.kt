@@ -52,12 +52,20 @@ object ScreenGuard {
             }
             if (locked(context)) {
                 // Works when the keyguard is not secure or a trust agent (Smart Lock) keeps the phone unlocked;
-                // on a secure keyguard it brings up the PIN pad.
+                // on a secure keyguard it brings up the PIN pad (on stock Android; not on ColorOS).
                 shell.exec("wm dismiss-keyguard", 5_000)
                 waitUntil(1_500) { !locked(context) }
+                trace("dismiss-keyguard: ${if (locked(context)) "sigue bloqueado" else "desbloqueado"}")
             }
             val pin = context.graph.credentials.current.screenPin
-            if (locked(context) && secure(context) && !pin.isNullOrEmpty()) unlockWithPin(context, shell, pin)
+            if (locked(context) && secure(context) && !pin.isNullOrEmpty()) {
+                when (context.graph.settings.current.unlockMethod) {
+                    com.agentr.core.settings.UnlockMethod.STANDARD -> unlockWithPin(context, shell, pin)
+                    com.agentr.core.settings.UnlockMethod.COLOROS_SLIDE -> unlockColorOs(context, shell, pin)
+                }
+            } else if (locked(context)) {
+                trace(if (pin.isNullOrEmpty()) "sin PIN guardado: aviso al usuario" else "bloqueo no seguro: aviso al usuario")
+            }
         }
         if (awake(context) && locked(context)) askUser(context)
         return when {
@@ -80,10 +88,43 @@ object ScreenGuard {
             shell.exec("input text '${pin.replace("'", "'\\''")}' && input keyevent KEYCODE_ENTER", 5_000)
             if (waitUntil(2_500) { !locked(context) }) {
                 unlockedWithPin = true
+                trace("Standard: desbloqueado (intento ${attempt + 1})")
                 return
             }
+            trace("Standard: sigue bloqueado (intento ${attempt + 1})")
         }
     }
+
+    /**
+     * ColorOS 17 (OnePlus/OPPO): dismiss-keyguard leaves the fingerprint screen up with no PIN pad, and `input text`
+     * does not reach it. Swiping up slowly brings the pad; each digit is pressed as a key, and the phone unlocks by
+     * itself once the PIN is complete (Enter only if it did not).
+     */
+    private suspend fun unlockColorOs(context: Context, shell: PrivilegedShell, pin: String) {
+        val m = context.resources.displayMetrics
+        val x = m.widthPixels / 2
+        delay(2_000)
+        shell.exec("input swipe $x ${m.heightPixels * 92 / 100} $x ${m.heightPixels * 32 / 100} 800", 5_000)
+        trace("ColorOS: deslizado hacia arriba")
+        delay(2_000)
+        val keys = pin.mapNotNull { c -> if (c.isDigit()) "input keyevent KEYCODE_$c" else null }
+        if (keys.size != pin.length) {
+            // A password with letters: type it as text.
+            shell.exec("input text '${pin.replace("'", "'\\''")}'", 5_000)
+        } else {
+            shell.exec(keys.joinToString("; sleep 0.2; "), 10_000)
+        }
+        trace("ColorOS: PIN pulsado (${pin.length} teclas)")
+        if (!waitUntil(2_000) { !locked(context) }) {
+            shell.exec("input keyevent KEYCODE_ENTER", 5_000)
+            waitUntil(2_000) { !locked(context) }
+        }
+        if (!locked(context)) unlockedWithPin = true
+        trace("ColorOS: ${if (locked(context)) "sigue bloqueado" else "desbloqueado"}")
+    }
+
+    /** Each unlock step goes to the voice trace log, to see where it fails on a given phone (never the PIN itself). */
+    private fun trace(step: String) = com.agentr.voice.VoiceTrace.mark("unlock", step)
 
     /** Notifies the user and waits a while for them to unlock the phone themselves. */
     private suspend fun askUser(context: Context) {

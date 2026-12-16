@@ -136,6 +136,16 @@ internal fun ControlScreen(onBack: () -> Unit, onOpenPermissions: () -> Unit) {
             ) { editing = true }
             if (editing) PinDialog(saved = saved, onDone = { editing = false })
         }
+        // How the PIN is typed: the lock screen differs between Android builds.
+        com.agentr.core.settings.UnlockMethod.entries.forEach { method ->
+            item(key = "unlock_${method.name}") {
+                SettingsRadio(
+                    title = method.label,
+                    summary = method.description,
+                    selected = settings.unlockMethod == method,
+                ) { graph.updateSettings { it.copy(unlockMethod = method) } }
+            }
+        }
 
         sectionHeader("Modo de control")
         ControlMode.entries.forEach { mode ->

@@ -36,6 +36,13 @@ enum class ControlMode(val label: String) {
     SHIZUKU("Shizuku / ADB"),
 }
 
+/** How the saved PIN is typed on the lock screen (ScreenGuard). */
+@Serializable
+enum class UnlockMethod(val label: String, val description: String) {
+    STANDARD("Standard Android", "Quita el bloqueo con dismiss-keyguard y escribe el PIN de una vez, con Intro."),
+    COLOROS_SLIDE("ColorOS 17 Compatible (slide)", "Desliza hacia arriba para sacar el teclado y pulsa los dígitos uno a uno. Para OnePlus/OPPO, donde dismiss-keyguard no muestra el PIN."),
+}
+
 /** Who reads aloud: the Android engine, or Claude's voice with the Claude account. */
 @Serializable
 enum class TtsProvider(val label: String) {
@@ -98,6 +105,8 @@ data class AppSettings(
      * name, stable across reconnections). Empty = the phone's own. When it is not connected the phone's is used.
      */
     val microphone: String = "",
+    /** How ScreenGuard types the saved PIN on the lock screen. */
+    val unlockMethod: UnlockMethod = UnlockMethod.STANDARD,
     /** Read-aloud voice name from the system TTS engine (empty = the engine's default Spanish voice). */
     val ttsVoice: String = "",
     /** Who reads aloud: the Android engine or Claude's voice (needs the Claude account; Android is the fallback). */
