@@ -60,6 +60,8 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -132,6 +134,17 @@ fun HomeScreen(
     val listState = rememberLazyListState()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val fabExpanded by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 } }
+    // A LazyColumn keeps its first visible item in place when an item is inserted above it, so the web access card
+    // would appear off screen. If the list was at the top, bring it back so the card shows and the rest moves down.
+    val webOn = WebRemote.state.collectAsStateWithLifecycle().value != null
+    var wasAtTop by remember { mutableStateOf(true) }
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 }
+            .collect { wasAtTop = it }
+    }
+    LaunchedEffect(webOn) {
+        if (webOn && wasAtTop) listState.scrollToItem(0)
+    }
     val now by produceState(System.currentTimeMillis()) {
         while (true) {
             delay(30_000)

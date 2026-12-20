@@ -1,5 +1,6 @@
 package com.agentr.ui.chat
 
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.ime
@@ -469,18 +470,22 @@ fun ChatScreen(
                         .onSizeChanged { bottomStackPx = it.height }
                         .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime)),
                 ) {
-                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = showJump,
-                            enter = fadeIn() + scaleIn(),
-                            exit = fadeOut() + scaleOut(),
-                        ) {
-                            AppSmallFab(onClick = { scope.launch { listState.animateScrollToItem(0) } }) {
-                                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Ir al final")
-                            }
-                        }
-                    }
                     bottomArea()
+                }
+                // The jump button floats just above the bottom stack instead of being part of it: its height is the
+                // messages' bottom padding, so showing or hiding the button would make the list jump.
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = showJump,
+                    enter = fadeIn() + scaleIn(),
+                    exit = fadeOut() + scaleOut(),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .offset { androidx.compose.ui.unit.IntOffset(0, -bottomStackPx) }
+                        .padding(bottom = 8.dp),
+                ) {
+                    AppSmallFab(onClick = { scope.launch { listState.animateScrollToItem(0) } }) {
+                        Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Ir al final")
+                    }
                 }
             }
         } else null,
