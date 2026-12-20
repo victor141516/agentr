@@ -48,7 +48,10 @@
 
     <application
         android:name=".AgentrApp"
-        android:allowBackup="false"
+        android:allowBackup="true"
+        android:backupAgent=".backup.AgentrBackupAgent"
+        android:fullBackupOnly="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
