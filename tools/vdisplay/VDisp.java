@@ -16,7 +16,9 @@ import java.lang.reflect.Method;
  * Agentr's virtual ("simulated") display, run as the ADB shell user through Shizuku:
  *   CLASSPATH=vdisp.dex app_process / VDisp <width> <height> <dpi> [name]
  * Prints "display=<id>", then keeps the display alive until its stdin closes (Agentr releases the process) or it
- * receives a line "quit". Frames are discarded; screenshots are taken with `screencap -d`.
+ * receives a line "quit". A line "resize <width> <height> <dpi>" resizes it in place (same id, apps stay open) and
+ * prints "resized=<width>x<height>@<dpi>" (or "error=<message>"). Frames are discarded; screenshots are taken with
+ * `screencap -d`.
  *
  * Flags: trusted and always unlocked (apps run there even while the phone is locked), own display group and own
  * focus, and STEAL_TOP_FOCUS_DISABLED so touching it never takes the input focus from the phone's screen (else the
@@ -62,7 +64,8 @@ public class VDisp {
         dmCtor.setAccessible(true);
         DisplayManager dm = dmCtor.newInstance(ctx);
 
-        ImageReader reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 3);
+        final ImageReader[] readerRef = { ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 3) };
+        ImageReader reader = readerRef[0];
         int flags = PUBLIC | PRESENTATION | OWN_CONTENT_ONLY | SUPPORTS_TOUCH | ROTATES_WITH_CONTENT
             | DESTROY_CONTENT_WHEN_REMOVED | TRUSTED | OWN_DISPLAY_GROUP | ALWAYS_UNLOCKED | TOUCH_FEEDBACK_DISABLED
             | OWN_FOCUS | STEAL_TOP_FOCUS_DISABLED;
@@ -70,11 +73,15 @@ public class VDisp {
         System.out.println("display=" + vd.getDisplay().getDisplayId());
         System.out.flush();
 
-        // Drain frames so the producer never blocks.
+        // Drain frames so the producer never blocks (from whichever reader is current: a resize swaps it).
         Thread drain = new Thread(() -> {
             while (!Thread.currentThread().isInterrupted()) {
-                Image img = reader.acquireLatestImage();
-                if (img != null) img.close();
+                synchronized (readerRef) {
+                    try {
+                        Image img = readerRef[0].acquireLatestImage();
+                        if (img != null) img.close();
+                    } catch (RuntimeException ignored) { }
+                }
                 try { Thread.sleep(150); } catch (InterruptedException e) { return; }
             }
         });
@@ -84,11 +91,30 @@ public class VDisp {
         java.io.BufferedReader in = new java.io.BufferedReader(new java.io.InputStreamReader(System.in));
         String line;
         while ((line = in.readLine()) != null) {
-            if (line.trim().equals("quit")) break;
+            String cmd = line.trim();
+            if (cmd.equals("quit")) break;
+            if (cmd.startsWith("resize ")) {
+                try {
+                    String[] p = cmd.split("\\s+");
+                    int nw = Integer.parseInt(p[1]), nh = Integer.parseInt(p[2]), nd = Integer.parseInt(p[3]);
+                    // The surface must match the new size: a new reader, swapped in before the old one is closed.
+                    ImageReader next = ImageReader.newInstance(nw, nh, PixelFormat.RGBA_8888, 3);
+                    vd.resize(nw, nh, nd);
+                    vd.setSurface(next.getSurface());
+                    synchronized (readerRef) {
+                        readerRef[0].close();
+                        readerRef[0] = next;
+                    }
+                    System.out.println("resized=" + nw + "x" + nh + "@" + nd);
+                } catch (Exception e) {
+                    System.out.println("error=" + e);
+                }
+                System.out.flush();
+            }
         }
         drain.interrupt();
         vd.release();
-        reader.close();
+        synchronized (readerRef) { readerRef[0].close(); }
         System.out.println("released");
         System.exit(0);
     }

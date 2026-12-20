@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import com.agentr.device.PrivilegedShell
 import com.agentr.device.VirtualScreen
+import com.agentr.device.VirtualScreenSpec
+import com.agentr.tools.int
 import com.agentr.tools.AgentTool
 import com.agentr.tools.ToolCategory
 import com.agentr.tools.fail
@@ -20,19 +22,53 @@ private val createVirtualScreen = tool(
     name = "create_virtual_screen",
     title = "Crear pantalla virtual",
     category = ToolCategory.SCREEN,
-    description = "Create this conversation's virtual (simulated) screen: an invisible screen, the size of the phone's, where you open and drive " +
-        "apps while the user keeps using the phone normally (it never takes their keyboard or Back key focus). It only works while the phone's screen is on: " +
-        "for long work there, call keep_screen_on first. Use it ONLY when the user asks for it (\"hazlo en la pantalla virtual/simulada\", \"en segundo " +
-        "plano\", \"sin que lo vea\"). Then pass screen='virtual' to launch_app, open_url, start_intent and to every screen tool. " +
-        "Remove it with remove_virtual_screen when done (it is removed by itself after 10 minutes unused). Needs Shizuku and Android 14+.",
-    parameters = schema(),
-    summary = { "Crear la pantalla virtual" },
-) {
+    description = "Create this conversation's virtual (simulated) screen: an invisible screen where you open and drive apps while the " +
+        "user keeps using the phone normally (it never takes their keyboard or Back key focus). It only works while the phone's screen " +
+        "is on: for long work there, call keep_screen_on first. Use it ONLY when the user asks for it (\"hazlo en la pantalla " +
+        "virtual/simulada\", \"en segundo plano\", \"sin que lo vea\"). Then pass screen='virtual' to launch_app, open_url, start_intent " +
+        "and to every screen tool. Size: preset 'phone' (default: the phone's native resolution and density) or 'compact' (half the " +
+        "pixels each way and half the density, same layout; faster screenshots and OCR); width/height/density override the preset; " +
+        "orientation portrait (default) or landscape, regardless of how the phone is held. Calling it again when the screen exists " +
+        "resizes that same screen (same display, apps stay open) instead of making another. Remove it with remove_virtual_screen when " +
+        "done (it is removed by itself after 10 minutes unused). Needs Shizuku and Android 14+.",
+    parameters = schema {
+        string("preset", "Base size: phone (native, default) or compact (half resolution and density)", enum = listOf("phone", "compact"))
+        string("orientation", "portrait (default) or landscape", enum = listOf("portrait", "landscape"))
+        integer("width", "Custom width in px (with height; overrides the preset)")
+        integer("height", "Custom height in px (with width; overrides the preset)")
+        integer("density", "Custom density in dpi (default: the preset's)")
+    },
+    summary = { a ->
+        listOfNotNull(a.str("preset"), a.str("orientation"), a.int("width")?.let { "${it}x${a.int("height")}" })
+            .joinToString(" ").let { if (it.isEmpty()) "Crear la pantalla virtual" else "Pantalla virtual: $it" }
+    },
+) { args ->
     VirtualScreen.requireAwake(context)
-    val info = VirtualScreen.create(context, conversationId)
+    val preset = when (args.str("preset")?.trim()?.lowercase()) {
+        null, "" -> null
+        "phone" -> VirtualScreenSpec.Preset.PHONE
+        "compact" -> VirtualScreenSpec.Preset.COMPACT
+        else -> fail("preset must be 'phone' or 'compact'.")
+    }
+    val orientation = when (args.str("orientation")?.trim()?.lowercase()) {
+        null, "" -> null
+        "portrait" -> VirtualScreenSpec.Orientation.PORTRAIT
+        "landscape" -> VirtualScreenSpec.Orientation.LANDSCAPE
+        else -> fail("orientation must be 'portrait' or 'landscape'.")
+    }
+    val (nw, nh, ndpi) = VirtualScreen.nativeSize(context)
+    val size = try {
+        VirtualScreenSpec.resolve(nw, nh, ndpi, preset, orientation, args.int("width"), args.int("height"), args.int("density"))
+    } catch (e: IllegalArgumentException) {
+        fail(e.message ?: "Invalid size.")
+    }
+    val (info, created) = VirtualScreen.create(context, conversationId, size)
+    val shape = if (info.width > info.height) "landscape" else "portrait"
     ok(
-        "Virtual screen ready (${info.width}x${info.height} px, display ${info.displayId}). Pass screen='virtual' to open apps " +
-            "and to the screen tools. When there is something for the user to see, move it to the main screen with move_app.",
+        (if (created) "Virtual screen created" else "Existing virtual screen updated") +
+            ": display ${info.displayId}, ${info.width}x${info.height} px at ${info.dpi} dpi, $shape. Pass screen='virtual' to open " +
+            "apps and to the screen tools. When there is something for the user to see, move it to the main screen with move_app." +
+            if (!created) " Element ids and screenshot coordinates from before the change are no longer valid: read the screen again." else "",
     )
 }
 

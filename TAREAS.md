@@ -122,3 +122,5 @@ Objetivo: que el agente pueda "entregar" un archivo al usuario y que este lo abr
 - [x] **Lista de tareas del agente (to-do)**: tools para crear la lista, añadir, marcar/desmarcar como completado, borrar elementos y cerrarla. Si existe, se manda siempre al modelo (hechos y pendientes); el prompt le dice que la use cuando le parezca útil; se muestra en el chat como parte de la conversación.
 - [ ] **Interfaz web (control remoto del móvil)**: diseño completo en [docs/web-remote.md](docs/web-remote.md).
 - [ ] **Otros proveedores de voz (TTS)**: investigación y propuesta en [docs/tts-providers.md](docs/tts-providers.md).
+
+- [x] **`create_virtual_screen` con tamaño y orientación**: parámetros `preset` (`phone` nativo / `compact` mitad de resolución y densidad), `orientation` (vertical por defecto, sin copiar el giro del móvil), `width`/`height`/`density` personalizados. Si la pantalla ya existe, se redimensiona en el sitio (mismo displayId, apps abiertas) con `VirtualDisplay.resize` + Surface nueva en `vdisp.dex` (orden `resize w h dpi`). Cálculo en `VirtualScreenSpec` con tests unitarios.

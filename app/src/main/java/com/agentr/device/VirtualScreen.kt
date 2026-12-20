@@ -30,9 +30,13 @@ object VirtualScreen {
     /** One conversation's virtual screen. [layerId] is SurfaceFlinger's id, needed by `screencap -d`. */
     data class Info(val displayId: Int, val layerId: String?, val width: Int, val height: Int, val dpi: Int)
 
-    private class Entry(val process: Process, val info: Info) {
+    /** [info] changes when the screen is resized; [lines] reads the helper's stdout (its answers to commands). */
+    private class Entry(val process: Process, @Volatile var info: Info, val lines: java.io.BufferedReader, val name: String) {
         @Volatile var lastUse = System.currentTimeMillis()
     }
+
+    /** What [create] did. */
+    data class Result(val info: Info, val created: Boolean)
 
     private const val IDLE_MS = 10 * 60_000L
     private val SETTINGS = listOf("force_resizable_activities", "force_desktop_mode_on_external_displays")
@@ -98,16 +102,32 @@ object VirtualScreen {
         }
     }
 
-    suspend fun create(context: Context, conversationId: String): Info = withContext(Dispatchers.IO) {
+    /**
+     * The phone's native resolution and density (any orientation; [VirtualScreenSpec] normalises it), read from the
+     * physical display, so the `phone` preset matches whatever phone this runs on.
+     */
+    fun nativeSize(context: Context): Triple<Int, Int, Int> {
+        val bounds = context.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
+        return Triple(bounds.width(), bounds.height(), context.resources.displayMetrics.densityDpi)
+    }
+
+    /**
+     * Creates [conversationId]'s virtual screen at [size], or, when it already has one, resizes that one in place (same
+     * display id, apps stay open).
+     */
+    suspend fun create(context: Context, conversationId: String, size: VirtualScreenSpec.Size): Result = withContext(Dispatchers.IO) {
         lock.withLock {
-            current(conversationId)?.let { screens[conversationId]?.lastUse = System.currentTimeMillis(); return@withLock it }
+            current(conversationId)?.let { existing ->
+                val e = screens[conversationId]!!
+                e.lastUse = System.currentTimeMillis()
+                if (existing.width == size.width && existing.height == size.height && existing.dpi == size.dpi) return@withLock Result(existing, false)
+                return@withLock Result(resize(context, e, size), false)
+            }
             unavailableReason(context)?.let { throw ToolException(it) }
             val shell = PrivilegedShell.available(context)!!
-            // Same size and density as the phone, so a moved app looks the same.
-            val bounds = context.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
-            val w = bounds.width()
-            val h = bounds.height()
-            val dpi = context.resources.displayMetrics.densityDpi
+            val w = size.width
+            val h = size.height
+            val dpi = size.dpi
 
             val dex = File(context.cacheDir, "vdisp.dex")
             context.assets.open("vdisp.dex").use { input -> dex.outputStream().use { input.copyTo(it) } }
@@ -141,10 +161,40 @@ object VirtualScreen {
                 throw ToolException("Could not create the virtual screen. ${err.ifBlank { "The helper did not report a display." }}")
             }
             val info = Info(id, layerId(shell, name), w, h, dpi)
-            screens[conversationId] = Entry(p, info)
+            screens[conversationId] = Entry(p, info, reader, name)
             startIdleWatch(context)
-            info
+            Result(info, true)
         }
+    }
+
+    /**
+     * Resizes [e]'s display through its helper (`resize w h dpi`: VirtualDisplay.resize plus a new surface of the new
+     * size). The SurfaceFlinger id changes with the surface, so it is looked up again for screencap.
+     */
+    private suspend fun resize(context: Context, e: Entry, size: VirtualScreenSpec.Size): Info {
+        val shell = PrivilegedShell.available(context) ?: throw ToolException("Resizing the virtual screen needs Shizuku (or root).")
+        try {
+            e.process.outputStream.apply { write("resize ${size.width} ${size.height} ${size.dpi}\n".toByteArray()); flush() }
+        } catch (ex: java.io.IOException) {
+            throw ToolException("Could not resize the virtual screen (its helper is gone): ${ex.message}. Remove it and create it again.")
+        }
+        val answer = withTimeoutOrNull(5_000) {
+            var line: String? = null
+            while (line == null || !(line.startsWith("resized=") || line.startsWith("error="))) {
+                line = e.lines.readLine() ?: break
+            }
+            line
+        }
+        if (answer == null || !answer.startsWith("resized=")) {
+            throw ToolException("Could not resize the virtual screen: ${answer?.removePrefix("error=") ?: "no answer from its helper"}.")
+        }
+        // Let the apps relayout before the next capture.
+        delay(500)
+        val info = Info(e.info.displayId, layerId(shell, e.name), size.width, size.height, size.dpi)
+        e.info = info
+        // Screen tools read the size from here on every call; only the last read/screenshot of it is stale now.
+        com.agentr.device.screen.ScreenSession.forgetVirtual()
+        return info
     }
 
     /** SurfaceFlinger's id of the display named [name] (screencap -d wants it, not the logical display id). */

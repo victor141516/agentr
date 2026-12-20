@@ -277,6 +277,12 @@ object ScreenSession {
         screenshot = info
     }
 
+    /** The virtual screen changed size: element ids and screenshot coordinates taken on it no longer apply. */
+    fun forgetVirtual() {
+        if (virtual) snapshot = null
+        if (virtual) screenshot = null
+    }
+
     fun element(id: Int): ScreenElement {
         val snap = snapshot ?: throw ToolException("No screen has been read yet. Call read_screen (or find_elements) first to get element ids.")
         return snap.byId(id)
