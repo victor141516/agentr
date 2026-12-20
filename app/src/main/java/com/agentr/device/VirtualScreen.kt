@@ -160,6 +160,7 @@ object VirtualScreen {
                 if (screens.isEmpty()) restoreSettings(shell)
                 throw ToolException("Could not create the virtual screen. ${err.ifBlank { "The helper did not report a display." }}")
             }
+            lockRotation(shell, id)
             val info = Info(id, layerId(shell, name), w, h, dpi)
             screens[conversationId] = Entry(p, info, reader, name)
             startIdleWatch(context)
@@ -188,6 +189,7 @@ object VirtualScreen {
         if (answer == null || !answer.startsWith("resized=")) {
             throw ToolException("Could not resize the virtual screen: ${answer?.removePrefix("error=") ?: "no answer from its helper"}.")
         }
+        lockRotation(shell, e.info.displayId)
         // Let the apps relayout before the next capture.
         delay(500)
         val info = Info(e.info.displayId, layerId(shell, e.name), size.width, size.height, size.dpi)
@@ -195,6 +197,15 @@ object VirtualScreen {
         // Screen tools read the size from here on every call; only the last read/screenshot of it is stale now.
         com.agentr.device.screen.ScreenSession.forgetVirtual()
         return info
+    }
+
+    /**
+     * Keeps the display at its own size's orientation: otherwise an app locked to portrait (OnePlus Settings) rotates
+     * a landscape screen back to portrait, and the screen's real size no longer matches what was asked. Apps that
+     * cannot rotate show letterboxed instead.
+     */
+    private suspend fun lockRotation(shell: PrivilegedShell, displayId: Int) {
+        shell.exec("wm fixed-to-user-rotation -d $displayId enabled; wm user-rotation -d $displayId lock 0", 5_000)
     }
 
     /** SurfaceFlinger's id of the display named [name] (screencap -d wants it, not the logical display id). */
