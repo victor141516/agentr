@@ -74,7 +74,7 @@ Verbs: tap, long_press, type (`clear` replaces the field's text), swipe (`direct
 
 The picker gets only the candidate elements, which keep the screen's own numbering (`[16]` may be the third candidate), so its answer is validated against those ids, not against a 1..count range. The foreground app ignores the keyboard's window events (`AgentAccessibilityService.isKeyboard`). When nothing matches, the screen kind is chosen with the screenshot too.
 
-Windows marked "accessibility data sensitive" (Android 14+; Google's account picker, some payment and password screens) hide their tree and drop the gestures an accessibility service injects. `AccessibilityController` then sends coordinate taps, long presses and swipes with the privileged shell's `input` (checked by hand on Gmail's account picker: the gesture did nothing, `input tap` worked). This applies to every screen tool, not only safe mode.
+Windows marked "accessibility data sensitive" (Android 14+; Google's account picker, some payment and password screens) hide their tree and drop the gestures an accessibility service injects. `AccessibilityController` then sends coordinate taps, long presses and swipes with the privileged shell's `input` when the snapshot has no element (the picker's "Pop-Up Window" still reports a root, so the test is the element list, not the root's children); `screen_act` always taps OCR lines and picked areas through the shell when there is one (checked by hand on Gmail's account picker: the gesture did nothing, `input tap` worked). This applies to every screen tool, not only safe mode.
 
 Residual risk: a target that lies about itself (a delete button labelled "Archivar") fools the verifier too; the confirmation once the conversation is tainted is the defence.
 

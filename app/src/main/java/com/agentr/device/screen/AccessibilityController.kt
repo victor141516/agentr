@@ -156,12 +156,10 @@ class AccessibilityController(
      * screens) hide their tree from this service and drop the gestures it injects. When the active window shows no
      * tree, coordinate input goes through the privileged shell (`input`), which those windows accept.
      */
-    private suspend fun shellInput(command: String): Boolean {
+    private suspend fun shellInput(command: String, force: Boolean = false): Boolean {
         val sh = shell ?: return false
-        val hidden = withContext(Dispatchers.Main) {
-            val root = service.rootInActiveWindow
-            root == null || root.childCount == 0
-        }
+        // Same test as reading the screen: no visible element at all (the picker's window still reports children).
+        val hidden = force || runCatching { snapshot().elements.isEmpty() }.getOrDefault(false)
         if (!hidden) return false
         val r = sh.exec(command, 5_000)
         return r.isSuccess
@@ -184,6 +182,12 @@ class AccessibilityController(
             GestureDescription.StrokeDescription(path, TAP_MS + DOUBLE_TAP_GAP_MS, TAP_MS),
         )
     }
+
+    /** Taps through the shell when there is one (for targets that are not elements: OCR lines, picked areas). */
+    suspend fun tapByShell(x: Int, y: Int): Boolean = shellInput("input tap $x $y", force = true)
+
+    suspend fun swipeByShell(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): Boolean =
+        shellInput("input swipe $x1 $y1 $x2 $y2 $durationMs", force = true)
 
     override suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long) {
         if (shellInput("input swipe $x1 $y1 $x2 $y2 $durationMs")) return

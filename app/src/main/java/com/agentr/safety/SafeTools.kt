@@ -401,11 +401,21 @@ private val screenAct = tool(
                     "right" -> x + dx to y
                     else -> x to y + dy
                 }
-                controller.swipe(x, y, x2.coerceIn(1, current.screenWidth - 1), y2.coerceIn(1, current.screenHeight - 1), 350)
+                val ex = x2.coerceIn(1, current.screenWidth - 1)
+                val ey = y2.coerceIn(1, current.screenHeight - 1)
+                // Targets that are not elements may sit in windows that drop accessibility gestures: use the shell.
+                val viaShell = element == null && (controller as? com.agentr.device.screen.AccessibilityController)?.swipeByShell(x, y, ex, ey, 350) == true
+                if (!viaShell) controller.swipe(x, y, ex, ey, 350)
                 "Swiped ${args.str("direction") ?: "down"} from the target."
             }
             element == null && verb == "long_press" -> { controller.longPress(point!!.first, point.second); "Long-pressed the target." }
-            element == null -> { controller.tap(point!!.first, point.second); "Tapped the target." }
+            element == null -> {
+                // OCR lines and picked areas are not elements: their window may drop accessibility gestures
+                // (Google's account picker does), so tap through the shell when it is there.
+                val viaShell = (controller as? com.agentr.device.screen.AccessibilityController)?.tapByShell(point!!.first, point.second) == true
+                if (!viaShell) controller.tap(point!!.first, point.second)
+                "Tapped the target."
+            }
             verb == "type" -> controller.typeText(typed.orEmpty(), element, clear = args.bool("clear") ?: false, submit = args.bool("submit") ?: false)
             verb == "long_press" -> "Long-pressed the element (${controller.longClick(element)})."
             else -> "Tapped the element (${controller.click(element)})."
