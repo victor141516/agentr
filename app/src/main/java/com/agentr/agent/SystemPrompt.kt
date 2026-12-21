@@ -44,6 +44,9 @@ object SystemPrompt {
             "yolo" to settings.yoloMode,
             "askUser" to tools.any { it.name == AskUserTool.NAME },
             "todo" to tools.any { it.name == com.agentr.tools.interaction.TODO_TOOL },
+            "secrets" to tools.any { it.name == com.agentr.tools.interaction.RequestSecretTool.name },
+            // Two literal braces: the templates would take them for a tag.
+            "open" to "{{",
             "safeMode" to settings.safeMode,
             "safePlan" to (settings.safeMode && settings.safeModePlan),
             "capabilities" to capabilities(graph, settings),

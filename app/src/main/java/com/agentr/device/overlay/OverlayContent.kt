@@ -102,7 +102,7 @@ internal fun CalloutWindow() {
     val run = ui.run
     val approval = run?.pendingApproval
     val question = run?.pendingQuestion
-    val waiting = approval != null || question != null
+    val waiting = approval != null || question != null || run?.pendingSecret != null
 
     var calloutVisible by remember { mutableStateOf(false) }
     LaunchedEffect(run?.status, run?.step, approval?.id, question?.id, ui.outcome, ui.queued.size, AgentOverlay.calloutRequest.intValue) {
@@ -141,7 +141,7 @@ private fun Bubble(ui: BubbleUi) {
     val run = ui.run
     val working = run != null
     val colors = MaterialTheme.colorScheme
-    val waiting = run?.pendingApproval != null || run?.pendingQuestion != null
+    val waiting = run?.pendingApproval != null || run?.pendingQuestion != null || run?.pendingSecret != null
     val container = when {
         waiting -> colors.tertiaryContainer
         working -> colors.primaryContainer
@@ -302,6 +302,12 @@ private fun Callout(ui: BubbleUi) {
                         OutlinedButton(onClick = { AgentOverlay.answerApproval(false) }) { Text("Denegar") }
                         Button(onClick = { AgentOverlay.answerApproval(true) }) { Text("Permitir") }
                     }
+                }
+
+                run?.pendingSecret != null -> {
+                    Caption("Agentr necesita una clave")
+                    Text(run.pendingSecret.name, style = MaterialTheme.typography.titleSmall)
+                    Text("Toca aquí para escribirla en la conversación", style = MaterialTheme.typography.bodyMedium)
                 }
 
                 question != null -> {

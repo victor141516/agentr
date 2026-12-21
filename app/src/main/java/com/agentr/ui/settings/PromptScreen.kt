@@ -38,6 +38,7 @@ private val DESCRIPTIONS = mapOf(
     "yolo" to "Sin confirmaciones (modo YOLO)",
     "approvals" to "Cuándo pedir confirmación",
     "ask_user" to "Preguntas con botones",
+    "secrets" to "Claves y contraseñas: pedirlas y usarlas sin verlas",
     "rules" to "Reglas generales: permisos, no inventar, idioma",
     "memory" to "Memoria",
     "working_directory" to "Directorio de trabajo",

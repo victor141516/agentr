@@ -201,7 +201,8 @@ class SafeRuntime(private val graph: AppGraph) {
     /** The arguments with every box reference replaced by its (sanitized, for outputs) content. */
     private fun substitute(conversationId: String, args: JsonObject, sanitize: Boolean, keepLinks: Boolean): JsonObject {
         fun content(id: String): String? = boxes.content(conversationId, id)?.let { c ->
-            if (sanitize) SafePolicy.sanitize(c, keepLinks).text else c
+            // Untrusted text never brings a secret in: only the agent's own words may name one.
+            com.agentr.secrets.SecretText.defuse(if (sanitize) SafePolicy.sanitize(c, keepLinks).text else c)
         }
         fun walk(e: JsonElement): JsonElement = when (e) {
             is JsonPrimitive -> if (e.isString) JsonPrimitive(SafePolicy.substitute(e.content, ::content)) else e

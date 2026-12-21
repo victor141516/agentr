@@ -337,6 +337,26 @@ def test_question_buttons(b):
     b.wait("document.getElementById('messages').innerText.includes('Apuntado: Verde')", what="answer used")
 
 
+def test_secret_field(b):
+    open_app(b)
+    new_chat_and_send(b, "necesitas una clave")
+    b.wait("document.getElementById('prompt').innerText.includes('EJEMPLO_KEY')", what="secret field")
+    b.type("#secret-value", "sk-prueba-123")
+    b.click("#secret-save")
+    idle(b)
+    b.wait("document.getElementById('messages').innerText.includes('Guardada (13).')", what="value received")
+    assert not b.js("document.body.innerHTML.includes('sk-prueba-123')"), "the value stayed in the page"
+
+
+def test_secret_declined(b):
+    open_app(b)
+    new_chat_and_send(b, "necesitas una clave")
+    b.wait("document.getElementById('prompt').innerText.includes('EJEMPLO_KEY')", what="secret field")
+    b.click("#secret-no")
+    idle(b)
+    b.wait("document.getElementById('messages').innerText.includes('Vale, sin clave.')", what="declined")
+
+
 def test_question_typed_answer(b):
     open_app(b)
     new_chat_and_send(b, "hazme una pregunta")

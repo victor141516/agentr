@@ -111,6 +111,10 @@ fun LiveRunBlock(
         run.pendingQuestion?.let { request ->
             QuestionCard(request, haptics, onAnswer)
         }
+        run.pendingSecret?.let { request ->
+            val graph = com.agentr.ui.settings.rememberGraph()
+            SecretCard(request, haptics) { value -> graph.agent.answerSecret(run.conversationId, value) }
+        }
         RunStatusLine(run)
     }
 }
@@ -256,6 +260,58 @@ private fun ApprovalCard(request: ApprovalRequest, haptics: Boolean, onApproval:
                 if (safe == null) TextButton(onClick = { respond(approved = true, always = true) }) { Text("Permitir siempre") }
                 OutlinedButton(onClick = { respond(approved = false, always = false) }) { Text("Denegar") }
                 Button(onClick = { respond(approved = true, always = false) }) { Text("Permitir") }
+            }
+        }
+    }
+}
+
+/** A `request_secret` field: what is typed goes to the encrypted store, not to the chat (null = the user declines). */
+@Composable
+private fun SecretCard(request: com.agentr.agent.SecretRequest, haptics: Boolean, onValue: (String?) -> Unit) {
+    val feedback = LocalHapticFeedback.current
+    LaunchedEffect(request.id) {
+        if (haptics) feedback.performHapticFeedback(HapticFeedbackType.LongPress)
+    }
+    // Not rememberSaveable: the value must not end up in the activity's saved state.
+    var value by androidx.compose.runtime.remember(request.id) { mutableStateOf("") }
+    val short = value.isNotBlank() && value.trim().length < com.agentr.secrets.SecretText.MIN_HIDDEN
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = MaterialTheme.shapes.large,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Shield, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("El agente necesita ${request.name}", style = MaterialTheme.typography.titleMedium)
+            }
+            if (request.purpose.isNotBlank()) Text(request.purpose, style = MaterialTheme.typography.bodyMedium)
+            OutlinedTextField(
+                value = value,
+                onValueChange = { value = it },
+                label = { Text("Clave") },
+                // Several lines allowed: private keys have them.
+                maxLines = 4,
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password, autoCorrectEnabled = false),
+                supportingText = {
+                    Text(
+                        if (short) "Es muy corta: si aparece en un resultado, el agente la verá."
+                        else "Se guarda cifrada en el móvil. Ni el agente ni el proveedor de IA la reciben, solo su nombre.",
+                    )
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), modifier = Modifier.fillMaxWidth()) {
+                TextButton(onClick = { onValue(null) }) { Text("No darla") }
+                Button(
+                    onClick = {
+                        if (haptics) feedback.performHapticFeedback(HapticFeedbackType.Confirm)
+                        onValue(value)
+                    },
+                    enabled = value.isNotBlank(),
+                ) { Text("Guardar") }
             }
         }
     }

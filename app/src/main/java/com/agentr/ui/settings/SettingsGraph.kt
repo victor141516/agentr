@@ -5,6 +5,7 @@ import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.AutoStories
@@ -44,6 +45,7 @@ private object Routes {
     const val CONTROL = "settings/control"
     const val PERSONALIZATION = "settings/personalization"
     const val MEMORY = "settings/memory"
+    const val SECRETS = "settings/secrets"
     const val ROUTINES = "settings/routines"
     const val SKILLS = "settings/skills"
     const val PROMPT = "settings/prompt"
@@ -71,6 +73,7 @@ fun NavGraphBuilder.settingsGraph(nav: NavController) {
         PersonalizationScreen(onBack = dropUnlessResumed { nav.popBackStack() }, onOpenMemory = { open(Routes.MEMORY) })
     }
     composable(Routes.MEMORY) { MemoryScreen(onBack = dropUnlessResumed { nav.popBackStack() }) }
+    composable(Routes.SECRETS) { SecretsScreen(onBack = dropUnlessResumed { nav.popBackStack() }) }
     composable(Routes.ROUTINES) { RoutinesScreen(onBack = dropUnlessResumed { nav.popBackStack() }) }
     composable(Routes.SKILLS) { SkillsScreen(onBack = dropUnlessResumed { nav.popBackStack() }) }
     composable(Routes.PROMPT) { PromptScreen(onBack = dropUnlessResumed { nav.popBackStack() }) }
@@ -136,6 +139,15 @@ private fun SettingsRootScreen(onBack: () -> Unit, onOpen: (String) -> Unit) {
             RootEntry(Icons.Outlined.Build, "Herramientas", "$enabledTools de ${toolNames.size} activas", Palette.Primary) {
                 onOpen(Routes.TOOLS)
             }
+        }
+        item {
+            val secrets by remember(graph) { graph.secrets.items }.collectAsStateWithLifecycle()
+            val summary = when (secrets.size) {
+                0 -> "Ninguna guardada"
+                1 -> "1 guardada"
+                else -> "${secrets.size} guardadas"
+            }
+            RootEntry(Icons.Outlined.Key, "Claves y contraseñas", summary, Palette.Primary) { onOpen(Routes.SECRETS) }
         }
 
         sectionHeader("Teléfono")

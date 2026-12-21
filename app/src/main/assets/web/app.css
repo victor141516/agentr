@@ -193,3 +193,7 @@ main.in-settings .settings-view { display: flex; flex-direction: column; height:
 mark.dirty { background: var(--dirty-mark); color: inherit; border-radius: 3px; padding: 0 2px; }
 .dirty-box { background: var(--dirty-bg) !important; border: 1px solid var(--dirty) !important; }
 .shown.dirty-box .shown-title { color: var(--dirty); }
+
+/* request_secret's field: masked like a password, but it takes several lines (private keys). */
+.secret { width: 100%; box-sizing: border-box; margin: 8px 0 4px; padding: 8px 10px; resize: none; -webkit-text-security: disc;
+  background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; font: inherit; }

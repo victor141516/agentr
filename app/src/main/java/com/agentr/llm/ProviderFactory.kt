@@ -10,6 +10,16 @@ class ProviderFactory(private val graph: AppGraph) {
      * (used after a 401).
      */
     fun create(method: AuthMethod, forceRefresh: Boolean = false): LlmProvider {
+        val inner = direct(method, forceRefresh)
+        return object : LlmProvider {
+            override val tag = inner.tag
+            // The one way out to the AI provider: none of the user's saved secrets goes with it.
+            override fun stream(request: LlmRequest) = inner.stream(graph.secrets.hide(request))
+        }
+    }
+
+    /** The provider itself, for calls other than [LlmProvider.stream]: hide the secrets of the request first (SecretStore.hide). */
+    fun direct(method: AuthMethod, forceRefresh: Boolean = false): LlmProvider {
         val ep = Endpoints(graph.settings.current)
         val auth = graph.auth
         var refresh = forceRefresh

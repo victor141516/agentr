@@ -99,6 +99,22 @@ object Notifications {
         nm(ctx).notify(promptId(conversationId), builder.build())
     }
 
+    /** Tells the user a secret is needed; it is typed in the chat's own field, never in the notification. */
+    fun secret(graph: AppGraph, conversationId: String, request: SecretRequest) {
+        val ctx = graph.app
+        if (!canPost(ctx) || AppVisibility.visibleConversationId == conversationId && AppVisibility.isForeground) return
+        val n = Notification.Builder(ctx, AgentrApp.CHANNEL_APPROVALS)
+            .setSmallIcon(R.drawable.ic_tile)
+            .setContentTitle("Agentr necesita ${request.name}")
+            .setContentText(request.purpose)
+            .setStyle(Notification.BigTextStyle().bigText(request.purpose))
+            .setContentIntent(conversationIntent(ctx, conversationId))
+            .setAutoCancel(true)
+            .setCategory(Notification.CATEGORY_REMINDER)
+            .build()
+        nm(ctx).notify(promptId(conversationId), n)
+    }
+
     fun cancelPrompt(context: Context, conversationId: String) = nm(context).cancel(promptId(conversationId))
 
     /**

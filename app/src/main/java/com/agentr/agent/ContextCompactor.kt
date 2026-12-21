@@ -110,7 +110,7 @@ class ContextCompactor(private val graph: AppGraph) {
     /** Codex remote compaction; null when not applicable or the backend returned no item. */
     private suspend fun nativeSummary(id: String, method: AuthMethod, model: String, view: List<ChatMessage>, compacted: Int): Part.Summary? {
         if (method != AuthMethod.CODEX_OAUTH) return null
-        val provider = graph.providers.create(method) as? OpenAiProvider ?: return null
+        val provider = graph.providers.direct(method) as? OpenAiProvider ?: return null
         val request = LlmRequest(
             model = model,
             system = COMPACTOR_PROMPT,
@@ -122,7 +122,7 @@ class ContextCompactor(private val graph: AppGraph) {
             maxImages = 0,
         )
         return try {
-            provider.compact(request)?.let { Part.Summary(text = "", compactedMessages = compacted, native = it) }
+            provider.compact(graph.secrets.hide(request))?.let { Part.Summary(text = "", compactedMessages = compacted, native = it) }
         } catch (e: LlmException) {
             Log.w(TAG, "Codex native compaction failed, using a generic summary: ${e.message}")
             null

@@ -357,6 +357,25 @@ function renderTodo(items) {
 function renderPrompt(run) {
   const box = $('prompt');
   const c = state.current;
+  if (run && run.secret) {
+    // Drawn once per request: run updates must not wipe what is being typed.
+    const s = run.secret;
+    if (box.dataset.secret === s.id) return;
+    box.dataset.secret = s.id;
+    const head = `<div class="q">${ICON.shield} El agente necesita <b>${esc(s.name)}</b></div><div>${esc(s.purpose)}</div>`;
+    // Over plain HTTP anyone on the network could read it.
+    box.innerHTML = head + (window.isSecureContext
+      ? `<textarea id="secret-value" class="secret" rows="1" autocomplete="off" spellcheck="false" placeholder="Clave"></textarea>
+         <div class="muted small">Se guarda cifrada en el móvil. Ni el agente ni el proveedor de IA la reciben, solo su nombre.</div>
+         <div class="opts"><button class="btn primary" id="secret-save">Guardar</button><button class="btn" id="secret-no">No darla</button></div>`
+      : `<div class="muted small">Esta conexión no es segura (HTTP): escríbela en el móvil.</div><div class="opts"><button class="btn" id="secret-no">No darla</button></div>`);
+    const answer = (body) => api(`/api/conversations/${c.id}/secret`, body);
+    if ($('secret-save')) $('secret-save').onclick = () => { const v = $('secret-value').value.trim(); if (v) answer({ value: v }); };
+    $('secret-no').onclick = () => answer({});
+    box.classList.remove('hidden');
+    return;
+  }
+  if (box.dataset.secret) { delete box.dataset.secret; box.innerHTML = ''; }
   if (run && run.approval) {
     const a = run.approval;
     box.innerHTML = `<div class="q">${a.safe ? 'Modo seguro · ' : ''}¿Permitir <b>${esc(a.tool)}</b>? ${esc(a.summary)}</div>${a.dirty ? '<div class="muted small">En amarillo: contenido no fiable.</div>' : ''}<pre${a.dirty ? ' class="dirty-box"' : ''}>${esc(a.arguments)}</pre>

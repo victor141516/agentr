@@ -12,6 +12,7 @@ Scripted replies (the message text decides, case-insensitive):
     tareas       a task list (todo_write) that advances step by step
     permiso      a tool that needs approval (approve / deny from the page)
     pregunta     an ask_user question with buttons
+    clave        a request_secret field
     error        the turn fails with an error
     largo        long Markdown (headings, list, table, code)
     lento        streams slowly (to test stop and the queue)
@@ -491,6 +492,20 @@ def script(cid, t, stop):
         with lock:
             add_assistant(cid, [text_part(reply)])
         return
+    if "clave" in t:
+        part = tool_part("request_secret", "Pedir una clave", "Pedir EJEMPLO_KEY", {"name": "EJEMPLO_KEY"})
+        with lock:
+            add_assistant(cid, [part])
+        value = wait_for_user(cid, stop, "secret", {"id": part["id"], "name": "EJEMPLO_KEY", "purpose": "Para mirar tu saldo"})
+        with lock:
+            part["result"] = result("EJEMPLO_KEY saved." if value else "The user did not give EJEMPLO_KEY.")
+            changed(cid)
+        # The phone never sends the value back; the mock tells its length so the test can check it arrived whole.
+        reply = f"Guardada ({len(value)})." if value else "Vale, sin clave."
+        stream(cid, reply, stop, delay)
+        with lock:
+            add_assistant(cid, [text_part(reply)])
+        return
     if "pregunta" in t:
         stream(cid, "Tengo una duda.", stop, delay)
         part = tool_part("ask_user", "Preguntar al usuario", "¿Qué color prefieres?", {"question": "¿Qué color prefieres?"})
@@ -782,6 +797,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 w = waiters.get(cid)
                 if w:
                     w[1]["value"] = bool(data.get("approved")) if action == "approve" else data.get("answer")
+                    w[0].set()
+            elif action == "secret":
+                w = waiters.get(cid)
+                if w:
+                    w[1]["value"] = data.get("value")
                     w[0].set()
             elif action == "rename":
                 c["title"] = data.get("title") or c["title"]

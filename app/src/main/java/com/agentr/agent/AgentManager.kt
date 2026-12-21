@@ -66,6 +66,9 @@ data class QuestionRequest(
     val allowOther: Boolean,
 )
 
+/** A key or password from `request_secret` the user has to type in its own field (it is not a chat message). */
+data class SecretRequest(val id: String, val name: String, val purpose: String)
+
 /** Live state of a running turn; persisted messages live in the ConversationRepository. */
 data class LiveRun(
     val conversationId: String,
@@ -81,6 +84,7 @@ data class LiveRun(
     val activeTool: String? = null,
     val pendingApproval: ApprovalRequest? = null,
     val pendingQuestion: QuestionRequest? = null,
+    val pendingSecret: SecretRequest? = null,
     val startedAt: Long = System.currentTimeMillis(),
 )
 
@@ -93,6 +97,7 @@ class AgentManager(private val graph: AppGraph) {
     private val jobs = ConcurrentHashMap<String, Job>()
     private val approvals = ConcurrentHashMap<String, Pair<String, CompletableDeferred<Boolean>>>()
     private val questions = ConcurrentHashMap<String, CompletableDeferred<String>>()
+    private val secretRequests = ConcurrentHashMap<String, CompletableDeferred<String?>>()
     private val compactor = ContextCompactor(graph)
 
     fun isRunning(conversationId: String) = jobs[conversationId]?.isActive == true
@@ -169,7 +174,7 @@ class AgentManager(private val graph: AppGraph) {
         val text = synchronized(jobs) {
             _pending.value[conversationId]?.also { _pending.update { it - conversationId } }
         } ?: return false
-        val message = ChatMessage(UUID.randomUUID().toString(), Role.USER, listOf(Part.Text(text)), System.currentTimeMillis())
+        val message = ChatMessage(UUID.randomUUID().toString(), Role.USER, listOf(Part.Text(graph.secrets.hide(text))), System.currentTimeMillis())
         graph.conversations.update(conversationId) { c -> c.copy(messages = c.messages + message) }
         _replyEvents.tryEmit(ReplyEvent.UserMessage(conversationId))
         graph.safety.newTask(conversationId)
@@ -202,12 +207,13 @@ class AgentManager(private val graph: AppGraph) {
             }
             val parts = buildList<Part> {
                 images.forEach { add(Part.Image(it.absolutePath)) }
-                if (text.isNotBlank()) add(Part.Text(text.trim()))
+                // A saved secret pasted in the chat is kept by its name.
+                if (text.isNotBlank()) add(Part.Text(graph.secrets.hide(text.trim())))
             }
             val message = ChatMessage(UUID.randomUUID().toString(), Role.USER, parts, System.currentTimeMillis())
             graph.conversations.update(conversationId) { c ->
                 val title = if (c.messages.none { it.role == Role.USER } && graph.settings.current.autoTitle && c.title == DEFAULT_TITLE) {
-                    autoTitle(text, images.isNotEmpty())
+                    autoTitle(graph.secrets.hide(text), images.isNotEmpty())
                 } else c.title
                 // A finished task list closes by itself when the user writes again.
                 val todo = if (c.todo.isNotEmpty() && c.todo.all { it.status == com.agentr.core.model.TodoStatus.DONE }) emptyList() else c.todo
@@ -276,6 +282,26 @@ class AgentManager(private val graph: AppGraph) {
         return questions[conversationId]?.complete(answer.trim()) == true
     }
 
+    /** Asks the user for the secret [name] in its own field; null when they decline. The value never enters the conversation. */
+    suspend fun askSecret(conversationId: String, callId: String, name: String, purpose: String): String? {
+        val deferred = CompletableDeferred<String?>()
+        secretRequests[conversationId] = deferred
+        val request = SecretRequest(callId, name, purpose)
+        updateRun(conversationId) { it.copy(phase = RunPhase.WAITING_ANSWER, status = "Esperando la clave", pendingSecret = request) }
+        Notifications.secret(graph, conversationId, request)
+        return try {
+            deferred.await()
+        } finally {
+            secretRequests.remove(conversationId, deferred)
+            Notifications.cancelPrompt(graph.app, conversationId)
+            updateRun(conversationId) { it.copy(phase = RunPhase.TOOL, pendingSecret = null) }
+        }
+    }
+
+    /** The user's answer to a pending [askSecret]: the value, or null to decline. False when none is waiting. */
+    fun answerSecret(conversationId: String, value: String?): Boolean =
+        secretRequests[conversationId]?.complete(value?.trim()?.ifEmpty { null }) == true
+
     /** Drops everything after the last user message and runs again. */
     fun regenerate(conversationId: String) {
         if (isRunning(conversationId)) return
@@ -295,7 +321,7 @@ class AgentManager(private val graph: AppGraph) {
                 val idx = c.messages.indexOfFirst { it.id == messageId }
                 if (idx < 0) return@update c
                 val old = c.messages[idx]
-                val edited = old.copy(parts = old.parts.filterNot { it is Part.Text } + Part.Text(newText.trim()))
+                val edited = old.copy(parts = old.parts.filterNot { it is Part.Text } + Part.Text(graph.secrets.hide(newText.trim())))
                 c.copy(messages = c.messages.subList(0, idx) + edited, contextTokens = 0)
             }
         }
@@ -617,14 +643,20 @@ class AgentManager(private val graph: AppGraph) {
         fun elapsed() = SystemClock.uptimeMillis() - started
         // Safe mode: an error may quote untrusted content, so it goes through the same boxing as a result.
         fun failed(message: String): Part.ToolResult {
-            val error = com.agentr.tools.ToolOutput.error(message)
+            val error = com.agentr.tools.ToolOutput.error(graph.secrets.hide(message))
             val out = if (settings.safeMode) graph.safety.after(id, tool.name, args, error, settings) else error
             return Part.ToolResult(call.id, call.name, out.text, isError = true, status = ToolStatus.ERROR, durationMs = elapsed())
         }
         return try {
             // Questions wait for the user as long as needed; other tools get a time limit.
             val context = ToolContext(graph.app, graph, id, settings, call.id)
-            val raw = if (tool.waitsForUser || settings.safeMode) tool.run(runArgs, context) else withTimeout(TOOL_TIMEOUT_MS) { tool.run(runArgs, context) }
+            // Secrets go in here, after every check and confirmation (which show their names), and come out of the result.
+            val finalArgs = graph.secrets.resolveArgs(tool.name, runArgs)
+            val result = if (tool.waitsForUser || settings.safeMode) tool.run(finalArgs, context) else withTimeout(TOOL_TIMEOUT_MS) { tool.run(finalArgs, context) }
+            val raw = result.copy(
+                text = graph.secrets.hide(result.text),
+                shown = result.shown?.let { it.copy(title = graph.secrets.hide(it.title), text = graph.secrets.hide(it.text)) },
+            )
             // Safe mode: untrusted results go into a box; the agent gets the reference.
             val out = if (settings.safeMode) graph.safety.after(id, tool.name, args, raw, settings) else raw
             Part.ToolResult(

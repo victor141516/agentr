@@ -2,6 +2,7 @@ package com.agentr.tools.shell
 
 import android.content.Context
 import com.agentr.device.PrivilegedShell
+import com.agentr.graph
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -89,11 +90,14 @@ internal object ShellJobs {
     /** Starts [command] in a new session so the whole tree (proot, gradle…) can be killed as a group. */
     suspend fun start(context: Context, shell: PrivilegedShell, command: String, conversationId: String? = null): ShellJob {
         prune(context)
+        // Secrets reach the shell as environment variables read from its standard input, not in the command.
+        val secrets = context.graph.secrets
+        val ready = secrets.forShell(command)
         val id = "j${counter.incrementAndGet()}"
-        val inner = "mkdir -p $PID_DIR; echo \$\$ > $PID_DIR/$id.pid; exec sh -c \"\$1\""
-        val wrapped = "setsid -w sh -c ${q(inner)} agentr ${q(command)} 2>&1"
+        val inner = "mkdir -p $PID_DIR; echo \$\$ > $PID_DIR/$id.pid; ${if (ready.exports != null) "eval \"\$(cat)\"; " else ""}exec sh -c \"\$1\""
+        val wrapped = "setsid -w sh -c ${q(inner)} agentr ${q(ready.command)} 2>&1"
         val process = shell.spawn(wrapped)
-        runCatching { process.outputStream.close() }
+        runCatching { process.outputStream.use { o -> ready.exports?.let { o.write(it.toByteArray()) } } }
         val dir = File(context.cacheDir, "shell-jobs").apply { mkdirs() }
         val job = ShellJob(id, command, shell, process, File(dir, "$id.log"), conversationId)
         jobs[id] = job
@@ -106,20 +110,26 @@ internal object ShellJobs {
                 job.logFile.bufferedWriter().use { log ->
                     InputStreamReader(process.inputStream, Charsets.UTF_8).use { reader ->
                         val chunk = CharArray(8192)
-                        while (true) {
-                            val n = reader.read(chunk)
-                            if (n < 0) break
-                            val s = String(chunk, 0, n)
+                        // Neither the memory copy nor the log file ever holds a secret's value.
+                        val hider = secrets.streamHider()
+                        fun put(s: String) {
+                            if (s.isEmpty()) return
                             job.append(s)
                             log.write(s)
                             log.flush()
                         }
+                        while (true) {
+                            val n = reader.read(chunk)
+                            if (n < 0) break
+                            put(hider.next(String(chunk, 0, n)))
+                        }
+                        put(hider.end())
                     }
                 }
             }
         }
         scope.launch {
-            runCatching { process.errorStream.bufferedReader().forEachLine { job.append("[stderr] $it\n") } }
+            runCatching { process.errorStream.bufferedReader().forEachLine { job.append("[stderr] ${secrets.hide(it)}\n") } }
         }
         scope.launch {
             val code = runCatching { process.waitFor() }.getOrDefault(-1)

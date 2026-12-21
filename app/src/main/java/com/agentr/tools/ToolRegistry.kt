@@ -7,6 +7,7 @@ import com.agentr.tools.files.fileTools
 import com.agentr.tools.media.mediaTools
 import com.agentr.tools.history.conversationTools
 import com.agentr.tools.interaction.interactionTools
+import com.agentr.tools.interaction.secretTools
 import com.agentr.tools.memory.memoryTools
 import com.agentr.tools.notifications.notificationTools
 import com.agentr.tools.productivity.productivityTools
@@ -19,7 +20,7 @@ import com.agentr.tools.web.webTools
 class ToolRegistry {
     val all: List<AgentTool> = (
         screenTools() + com.agentr.tools.screen.virtualScreenTools() + appTools() + communicationTools() + fileTools() + systemTools() + shellTools() +
-            productivityTools() + notificationTools() + mediaTools() + webTools() + memoryTools() + interactionTools() + com.agentr.tools.skills.skillTools() +
+            productivityTools() + notificationTools() + mediaTools() + webTools() + memoryTools() + interactionTools() + secretTools() + com.agentr.tools.skills.skillTools() +
             conversationTools() + com.agentr.safety.safeTools()
         ).also { tools ->
         val duplicates = tools.groupBy { it.name }.filterValues { it.size > 1 }.keys
