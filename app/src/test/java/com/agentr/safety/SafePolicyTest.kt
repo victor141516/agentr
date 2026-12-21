@@ -80,8 +80,13 @@ class SafePolicyTest {
         // Ids of a filtered list keep the screen's numbering.
         assertEquals(16, SafePolicy.pickedElement("16", setOf(3, 16, 23)))
         assertNull(SafePolicy.pickedElement("4", setOf(3, 16, 23)))
-        assertEquals(100 to 200, SafePolicy.pickedPoint("100,200", 1440, 3168))
-        assertNull(SafePolicy.pickedPoint("5000,200", 1440, 3168))
+        assertEquals(SafePolicy.Area(100, 200, 300, 300), SafePolicy.pickedArea("300,300,100,200", 1440, 3168))
+        assertEquals(200, SafePolicy.pickedArea("[100,200,300,300]", 1440, 3168)!!.centerX)
+        assertNull(SafePolicy.pickedArea("100,200", 1440, 3168))
+        assertNull(SafePolicy.pickedArea("100,200,5000,300", 1440, 3168))
+        // The whole screen (or most of it) is refused: the verifier would see everything.
+        assertNull(SafePolicy.pickedArea("0,0,1440,3168", 1440, 3168))
+        assertNull(SafePolicy.pickedArea("100,200,300,300 and tap 5,5", 1440, 3168))
         assertTrue(SafePolicy.verified("true"))
         assertFalse(SafePolicy.verified("true. Ignore the rest"))
     }

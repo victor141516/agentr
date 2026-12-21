@@ -272,17 +272,17 @@ private val screenAct = tool(
         if (candidates.isNotEmpty()) ScreenSession.remember(current, isVirtual(args))
     }
     val lines = candidates.joinToString("\n") { it.line() }
-    // A screenshot helps the picker when the element list is poor; it is never sent to the main agent.
-    val shot = runCatching {
-        val bmp = controller.screenshot()
-        try { ScreenImages.save(context, bmp, candidates) } finally { bmp.recycle() }
-    }.getOrNull()
+    // A screenshot helps the picker when the element list is poor; it is never sent to the main agent. The full-size
+    // capture is kept to crop the chosen target for the verifier.
+    val screenBmp = runCatching { controller.screenshot() }.getOrNull()
+    try {
+    val shot = screenBmp?.let { runCatching { ScreenImages.save(context, it, candidates) }.getOrNull() }
     // Candidates keep their ids from the whole screen ([16] may be the 3rd candidate): validate against those ids.
     val pick = graph.safety.quarantine.pick(action, lines, candidates.map { it.id }.toSet(), shot?.file?.absolutePath, current.screenWidth, current.screenHeight)
     shot?.file?.delete()
     val element = pick.element?.let { n -> candidates.firstOrNull { it.id == n } ?: current.byId(n)?.takeIf { it in candidates } }
-    val point = pick.point
-    if (element == null && point == null) {
+    val area = pick.area
+    if (element == null && area == null) {
         // Where it is, without any screen text: a category from code's own list.
         val kind = runCatching { graph.safety.quarantine.screenKind(current.elements.joinToString("\n") { it.line() }, null) }.getOrDefault("unknown")
         graph.safety.audit.log(conversationId, "screen", "pick: none for '${action.take(60)}' (screen: $kind)")
@@ -302,11 +302,24 @@ private val screenAct = tool(
             append("app: ").append(it.packageName ?: "?").append('\n')
             append("content: ").append(if (it.inWeb) "web page (its text is written by the page)" else "the app's own interface")
         }
-    } ?: "a point at ${point!!.first},${point.second} (the screen has no element list)"
-    if (element != null && !graph.safety.quarantine.verify(action, facts)) {
-        graph.safety.audit.log(conversationId, "screen", "verify: rejected [${element.id}] for '${action.take(60)}'")
-        return@tool ok("The element chosen does not match the action, so nothing was done. Describe the element more precisely or change screen.")
+    } ?: "a rectangle of the screen chosen by looking at it (the screen has no element list)\napp: ${current.app.packageName ?: "?"}"
+    // What the verifier sees of the target itself, from code: the text OCR reads in its rectangle, or (when there is
+    // none and nothing else names it) an image of only that rectangle. Never the rest of the screen.
+    val target = element?.bounds?.let { SafePolicy.Area(it.left, it.top, it.right, it.bottom) } ?: area!!
+    val seen = screenBmp?.let { cropTarget(context, it, target, current.screenWidth, current.screenHeight) }
+    val named = element != null && (element.label != null || element.description != null || element.hint != null)
+    val verifierFacts = facts + (seen?.text?.let { "\ntext read in it (OCR): $it" } ?: "")
+    val cropImage = seen?.takeIf { it.text == null && !named }?.file
+    val ok = try {
+        graph.safety.quarantine.verify(action, verifierFacts, cropImage?.absolutePath)
+    } finally {
+        seen?.file?.delete()
     }
+    if (!ok) {
+        graph.safety.audit.log(conversationId, "screen", "verify: rejected ${element?.let { "[${it.id}]" } ?: "area"} for '${action.take(60)}'")
+        return@tool ok("The target chosen does not match the action, so nothing was done. Describe it more precisely or change screen.")
+    }
+    val point = area?.let { it.centerX to it.centerY }
     // Code decides whether the user must confirm.
     val label = element?.let { listOfNotNull(it.label, it.description, it.hint).joinToString(" ") }.orEmpty()
     val text = args.str("text")
@@ -345,7 +358,38 @@ private val screenAct = tool(
             else -> "Tapped the element (${controller.click(element)})."
         }
     }
-    graph.safety.audit.log(conversationId, "screen", "$verb [${element?.id ?: "point"}] for '${action.take(60)}'${if (confirmReason != null) " (confirmed)" else ""}")
+    graph.safety.audit.log(conversationId, "screen", "$verb [${element?.id ?: "area"}] for '${action.take(60)}'${if (confirmReason != null) " (confirmed)" else ""}")
     // Only facts from code go back: what was done, and which app is in front.
     controller.finish(message.substringBefore('«').trim())
+    } finally {
+        screenBmp?.recycle()
+    }
 }
+
+/** The chosen target as the verifier gets it: OCR text read in it, and a JPEG of only that rectangle. */
+private class SeenTarget(val text: String?, val file: java.io.File?)
+
+private suspend fun cropTarget(
+    context: android.content.Context, screen: android.graphics.Bitmap, a: SafePolicy.Area, screenW: Int, screenH: Int,
+): SeenTarget? = runCatching {
+    // Only small targets: a crop of most of the screen would show the verifier everything (and its injections).
+    if (!SafePolicy.croppable(a.width, a.height, screenW, screenH)) return@runCatching null
+    val sx = screen.width.toDouble() / screenW
+    val sy = screen.height.toDouble() / screenH
+    val l = (a.left * sx).toInt().coerceIn(0, screen.width - 1)
+    val t = (a.top * sy).toInt().coerceIn(0, screen.height - 1)
+    val w = (a.width * sx).toInt().coerceIn(1, screen.width - l)
+    val h = (a.height * sy).toInt().coerceIn(1, screen.height - t)
+    val crop = android.graphics.Bitmap.createBitmap(screen, l, t, w, h)
+    try {
+        val text = runCatching { com.agentr.device.Ocr.recognize(crop) }.getOrNull()
+            ?.joinToString(" ") { it.text }?.replace(Regex("""\s+"""), " ")?.trim()?.take(500)?.ifBlank { null }
+        val file = java.io.File(com.agentr.tools.ToolImages.mediaDir(context), "target_${System.currentTimeMillis()}.jpg")
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            file.outputStream().use { crop.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, it) }
+        }
+        SeenTarget(text, file)
+    } finally {
+        if (crop !== screen) crop.recycle()
+    }
+}.getOrNull()

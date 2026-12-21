@@ -218,12 +218,35 @@ object SafePolicy {
     }
 
     /** Coordinates "x,y" from the picker when the screen has no elements; null when malformed or outside. */
-    fun pickedPoint(raw: String, width: Int, height: Int): Pair<Int, Int>? {
-        val m = Regex("""^\s*(\d{1,5})\s*,\s*(\d{1,5})\s*$""").find(raw.trim().trim('.', '"', '`', '(', ')')) ?: return null
-        val x = m.groupValues[1].toInt()
-        val y = m.groupValues[2].toInt()
-        return if (x in 0 until width && y in 0 until height) x to y else null
+    /** A rectangle on the screen, in screen pixels (right/bottom exclusive). Code taps its centre. */
+    data class Area(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+        val width get() = right - left
+        val height get() = bottom - top
+        val centerX get() = (left + right) / 2
+        val centerY get() = (top + bottom) / 2
     }
+
+    /** Largest area the picker may name, as a fraction of the screen: the verifier must see only the target. */
+    const val MAX_AREA_FRACTION = 0.15
+
+    /**
+     * The picker's area "x1,y1,x2,y2" on screens without elements; null when malformed, outside the screen, empty or
+     * larger than [MAX_AREA_FRACTION] of it (a big area would show the verifier the rest of the screen).
+     */
+    fun pickedArea(raw: String, width: Int, height: Int): Area? {
+        val m = Regex("""^\s*(\d{1,5})\s*,\s*(\d{1,5})\s*,\s*(\d{1,5})\s*,\s*(\d{1,5})\s*$""")
+            .find(raw.trim().trim('.', '"', '`', '(', ')', '[', ']')) ?: return null
+        val (a, b, c, d) = m.groupValues.drop(1).map { it.toInt() }
+        val area = Area(minOf(a, c), minOf(b, d), maxOf(a, c), maxOf(b, d))
+        if (area.left < 0 || area.top < 0 || area.right > width || area.bottom > height) return null
+        if (area.width < 4 || area.height < 4) return null
+        if (area.width.toLong() * area.height > MAX_AREA_FRACTION * width * height) return null
+        return area
+    }
+
+    /** Whether an element's own bounds are small enough to show the verifier a crop of them. */
+    fun croppable(w: Int, h: Int, screenW: Int, screenH: Int): Boolean =
+        w > 0 && h > 0 && w.toLong() * h <= MAX_AREA_FRACTION * screenW * screenH
 
     /** The verifier answers true or false; anything else is false (do not act). */
     fun verified(raw: String): Boolean = yesNo(raw) == "true"

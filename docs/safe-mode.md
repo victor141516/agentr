@@ -63,8 +63,8 @@ Everything untrusted is **yellow** (`ui/theme/DirtyColors`, web `--dirty`): box 
 `tap`, `long_press`, `double_tap`, `type_text` and `find_elements` are hidden in safe mode. `read_screen`, `take_screenshot` and `ocr_screen` are boxed. `screen_act(action)` works like this:
 
 1. The main agent describes the action in its own words.
-2. The **picker** (quarantined) sees the element list and a screenshot, and returns an element number, x,y, or none.
-3. The **verifier** (quarantined) sees only the action and that element's facts, read by code: type, text, description, hint, id, app, and whether it is inside a WebView. It answers true or false. An injection elsewhere on the screen cannot reach it.
+2. The **picker** (quarantined) sees the element list and a screenshot, and returns an element number, or, on screens without elements, a rectangle `x1,y1,x2,y2`, or none. Code validates the rectangle (`SafePolicy.pickedArea`: inside the screen, at most 15 % of it) and taps its centre.
+3. The **verifier** (quarantined) sees only the action and the target, never the rest of the screen: for an element, its facts read by code (type, text, description, hint, id, app, whether it is inside a WebView); for a rectangle, that it is one. Code crops the target from the screenshot (only if it is at most 15 % of the screen) and runs on-device OCR on it: the text read goes with the facts. When OCR reads nothing and nothing else names the target (an icon), the verifier gets the crop image itself. It answers true or false. An injection elsewhere on the screen cannot reach it.
 4. **Code** asks the user only if the conversation is tainted. Typed text is substituted, sanitized and DLP-checked.
 5. The agent only learns what was done and which app is in front. When nothing matches, it gets the kind of screen, one of code's categories (loading, list, search, form…). To type, if no field is there yet, it looks again for about 2 s, since search bars appear after the tap.
 
@@ -72,7 +72,7 @@ Everything untrusted is **yellow** (`ui/theme/DirtyColors`, web `--dirty`): box 
 
 The picker gets only the candidate elements, which keep the screen's own numbering (`[16]` may be the third candidate), so its answer is validated against those ids, not against a 1..count range. The foreground app ignores the keyboard's window events (`AgentAccessibilityService.isKeyboard`).
 
-Residual risk: a page can label a malicious button with an innocent text. Web elements are therefore always confirmed.
+Residual risk: a target that lies about itself (a delete button labelled "Archivar") fools the verifier too; the confirmation once the conversation is tainted is the defence.
 
 ## Spec acceptance tests
 
