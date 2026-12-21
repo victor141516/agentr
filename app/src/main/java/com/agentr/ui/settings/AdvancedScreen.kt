@@ -192,6 +192,7 @@ internal fun AboutScreen(onBack: () -> Unit) {
                     com.agentr.update.AppUpdater.State.Checking -> "Comprobando…"
                     is com.agentr.update.AppUpdater.State.Available -> "Disponible la ${s.release.version}"
                     is com.agentr.update.AppUpdater.State.Downloading -> "Descargando… ${(s.progress * 100).toInt()} %"
+                    is com.agentr.update.AppUpdater.State.Installing -> "Instalando la ${s.release.version}…"
                     else -> "Se comprueba sola al abrir la app (cada 5 minutos como mucho), con las releases de GitHub."
                 },
             ) {

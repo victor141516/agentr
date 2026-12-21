@@ -40,6 +40,8 @@ class AppUpdater(private val graph: AppGraph) {
         data class Available(val release: Release) : State
         data object UpToDate : State
         data class Downloading(val release: Release, val progress: Float) : State
+        /** Installing through Shizuku: the app will be replaced and restarted in a few seconds. */
+        data class Installing(val release: Release) : State
         data class Failed(val message: String) : State
     }
 
@@ -141,6 +143,11 @@ class AppUpdater(private val graph: AppGraph) {
         _state.value = State.Downloading(release, 0f)
         try {
             val file = withContext(Dispatchers.IO) { download(release) }
+            // With Shizuku, install silently (no confirmation); otherwise, or if that fails, the system installer.
+            if (withContext(Dispatchers.IO) { installWithShizuku(file) }) {
+                _state.value = State.Installing(release)
+                return
+            }
             // Opened by the visible activity: Android 14+ blocks starting the install screen from the background (a
             // PackageInstaller session's receiver), which left the update downloaded but never installed.
             _readyApk.value = file
@@ -149,6 +156,31 @@ class AppUpdater(private val graph: AppGraph) {
             Log.w(TAG, "Update failed", e)
             _state.value = State.Failed(e.message ?: "No se pudo descargar la actualización.")
         }
+    }
+
+    /**
+     * Installs [apk] through Shizuku (ADB shell), with no confirmation. Installing replaces and kills this process, so
+     * a detached script does it: copies the APK where the shell can read it, waits a moment, runs `pm install`,
+     * relaunches Agentr and logs the result. Returns false when Shizuku is not available or the script could not start.
+     */
+    private suspend fun installWithShizuku(apk: File): Boolean {
+        val shell = com.agentr.device.PrivilegedShell.available(graph.app) ?: return false
+        return runCatching {
+            val target = "/data/local/tmp/agentr-selfupdate.apk"
+            shell.execBytes("cat > $target && chmod 644 $target", 60_000, apk.readBytes())
+            // The copy must be whole before installing it.
+            val size = shell.exec("stat -c %s $target", 5_000).stdout.trim().toLongOrNull()
+            if (size != apk.length()) return false
+            val pkg = graph.app.packageName
+            val script = "/data/local/tmp/agentr-selfupdate.sh"
+            val body = "sleep 1\n" +
+                "pm install --user 0 -r $target > /data/local/tmp/agentr-selfupdate.log 2>&1\n" +
+                "rm -f $target\n" +
+                "monkey -p $pkg -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1\n" +
+                "rm -f $script\n"
+            shell.execBytes("cat > $script", 10_000, body.toByteArray())
+            shell.exec("setsid nohup sh $script >/dev/null 2>&1 &", 10_000).exitCode == 0
+        }.onFailure { Log.w(TAG, "Shizuku install failed", it) }.getOrDefault(false)
     }
 
     /** [install] in the app's scope, so it outlives the screen or dialog that started it. */

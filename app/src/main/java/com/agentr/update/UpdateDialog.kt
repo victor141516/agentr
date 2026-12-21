@@ -48,6 +48,14 @@ fun UpdateHost(updater: AppUpdater) {
     (state as? AppUpdater.State.Failed)?.let { f ->
         LaunchedEffect(f) { android.widget.Toast.makeText(context, f.message, android.widget.Toast.LENGTH_LONG).show() }
     }
+    (state as? AppUpdater.State.Installing)?.let { i ->
+        AppAlertDialog(
+            onDismissRequest = {},
+            title = { Text("Instalando Agentr ${i.release.version}") },
+            text = { Text("La app se cerrará y se volverá a abrir con la nueva versión en unos segundos.") },
+            confirmButton = {},
+        )
+    }
     prompt?.let { release -> UpdateDialog(release, updater) }
     downloading?.let { d ->
         AppAlertDialog(
