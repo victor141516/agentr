@@ -238,16 +238,19 @@ private val screenAct = tool(
     name = "screen_act",
     title = "Actuar en pantalla",
     category = ToolCategory.SCREEN,
-    description = "Safe mode's way to tap or type on the screen without reading it: describe the action (\"tap the search button\", " +
-        "\"type into the message field\"). A model with no tools picks the element from the screen, a second one checks it fits the " +
-        "action, and the runtime asks the user before anything with consequences (send, pay, delete…). To type, pass text (your own words " +
-        "or \"box:ID\"). Returns what happened and the app in front, never the screen's text.",
+    description = "Safe mode's way to tap, type or swipe on the screen without reading it: describe the target (\"tap the search " +
+        "button\", \"type into the message field\", \"swipe down on the account picture\"). A model with no tools picks it from the " +
+        "screen (its elements, and the text read on it by OCR), a second one that sees only that target checks it fits. Works on any " +
+        "screen. To type, pass text (your own words or \"box:ID\"); clear=true replaces what the field holds. Returns what happened " +
+        "and the app in front, never the screen's text.",
     parameters = schema {
         screenParam()
         string("action", "What to do, in your own words: which element and why", required = true)
-        string("verb", "tap (default), long_press or type", enum = listOf("tap", "long_press", "type"))
+        string("verb", "tap (default), long_press, type or swipe", enum = listOf("tap", "long_press", "type", "swipe"))
         string("text", "For type: the text (your own words, or \"box:ID\")")
+        boolean("clear", "For type: replace the field's current text instead of adding to it")
         boolean("submit", "For type: press the keyboard's action afterwards")
+        string("direction", "For swipe: where the finger moves from the target", enum = listOf("up", "down", "left", "right"))
     },
     summary = { a -> a.str("action").orEmpty().ellipsize(70) },
 ) { args ->
@@ -271,17 +274,46 @@ private val screenAct = tool(
         }
         if (candidates.isNotEmpty()) ScreenSession.remember(current, isVirtual(args))
     }
-    val lines = candidates.joinToString("\n") { it.line() }
     // A screenshot helps the picker when the element list is poor; it is never sent to the main agent. The full-size
     // capture is kept to crop the chosen target for the verifier.
     val screenBmp = runCatching { controller.screenshot() }.getOrNull()
     try {
+    // Text read by OCR becomes more targets (ids from OCR_BASE): rows and labels that are not elements (account lists,
+    // web views, games). Not for typing, which needs a real field.
+    val known = candidates.mapNotNull { it.label?.trim()?.lowercase() }.toSet()
+    val ocrTargets = if (verb == "type" || screenBmp == null) emptyList() else
+        runCatching { com.agentr.device.Ocr.recognize(screenBmp) }.getOrDefault(emptyList())
+            .filter { it.text.trim().lowercase() !in known }
+            .take(150)
+            .mapIndexed { i, l ->
+                val sx = current.screenWidth.toDouble() / screenBmp.width
+                val sy = current.screenHeight.toDouble() / screenBmp.height
+                // A little padding so a tap on its centre lands on the row, not between letters.
+                val pad = 8
+                OCR_BASE + i + 1 to SafePolicy.Area(
+                    ((l.bounds.left * sx).toInt() - pad).coerceAtLeast(0), ((l.bounds.top * sy).toInt() - pad).coerceAtLeast(0),
+                    ((l.bounds.right * sx).toInt() + pad).coerceAtMost(current.screenWidth), ((l.bounds.bottom * sy).toInt() + pad).coerceAtMost(current.screenHeight),
+                ) to l.text
+            }
+    val lines = (candidates.map { it.line() } + ocrTargets.map { (idArea, text) ->
+        val (id, a) = idArea
+        "[$id] text read on screen \"${text.take(120)}\" (${a.centerX},${a.centerY} ${a.width}x${a.height})"
+    }).joinToString("\n")
     val shot = screenBmp?.let { runCatching { ScreenImages.save(context, it, candidates) }.getOrNull() }
     // Candidates keep their ids from the whole screen ([16] may be the 3rd candidate): validate against those ids.
-    val pick = graph.safety.quarantine.pick(action, lines, candidates.map { it.id }.toSet(), shot?.file?.absolutePath, current.screenWidth, current.screenHeight)
+    val ids = candidates.map { it.id }.toSet() + ocrTargets.map { it.first.first }
+    val pick = graph.safety.quarantine.pick(
+        action, lines, ids, shot?.file?.absolutePath, current.screenWidth, current.screenHeight,
+        shot?.info?.imageWidth ?: current.screenWidth, shot?.info?.imageHeight ?: current.screenHeight,
+    )
     shot?.file?.delete()
-    val element = pick.element?.let { n -> candidates.firstOrNull { it.id == n } ?: current.byId(n)?.takeIf { it in candidates } }
-    val area = pick.area
+    val ocrPicked = pick.element?.let { n -> ocrTargets.firstOrNull { it.first.first == n } }
+    val element = if (ocrPicked != null) null else
+        pick.element?.let { n -> candidates.firstOrNull { it.id == n } ?: current.byId(n)?.takeIf { it in candidates } }
+    val area = ocrPicked?.first?.second ?: pick.area
+    if (verb == "type" && element == null && area != null) {
+        return@tool ok("No text field matches the action. Tap the field first, then type.")
+    }
     if (element == null && area == null) {
         // Where it is, without any screen text: a category from code's own list.
         val kind = runCatching { graph.safety.quarantine.screenKind(current.elements.joinToString("\n") { it.line() }, null) }.getOrDefault("unknown")
@@ -302,7 +334,8 @@ private val screenAct = tool(
             append("app: ").append(it.packageName ?: "?").append('\n')
             append("content: ").append(if (it.inWeb) "web page (its text is written by the page)" else "the app's own interface")
         }
-    } ?: "a rectangle of the screen chosen by looking at it (the screen has no element list)\napp: ${current.app.packageName ?: "?"}"
+    } ?: ((if (ocrPicked != null) "a line of text read on the screen" else "a rectangle of the screen chosen by looking at it") +
+        "\napp: ${current.app.packageName ?: "?"}")
     // What the verifier sees of the target itself, from code: the text OCR reads in its rectangle, or (when there is
     // none and nothing else names it) an image of only that rectangle. Never the rest of the screen.
     val target = element?.bounds?.let { SafePolicy.Area(it.left, it.top, it.right, it.bottom) } ?: area!!
@@ -337,6 +370,7 @@ private val screenAct = tool(
         val what = when (verb) {
             "type" -> "Escribir en «${label.ellipsize(60)}»"
             "long_press" -> "Mantener pulsado «${label.ellipsize(60)}»"
+            "swipe" -> "Deslizar ${args.str("direction") ?: ""} desde «${label.ifBlank { ocrPicked?.second.orEmpty() }.ellipsize(60)}»"
             else -> if (element != null) "Tocar «${label.ellipsize(60)}»" else "Tocar en ${point!!.first},${point.second}"
         }
         val approved = graph.agent.requestSafeConfirmation(
@@ -352,8 +386,23 @@ private val screenAct = tool(
     }
     val message = act(args) {
         when {
-            element == null -> { controller.tap(point!!.first, point.second); "Tapped at ${point.first},${point.second}." }
-            verb == "type" -> controller.typeText(typed.orEmpty(), element, clear = false, submit = args.bool("submit") ?: false)
+            verb == "swipe" -> {
+                val (x, y) = point ?: (element!!.centerX to element.centerY)
+                // A third of the screen in the finger's direction, kept on screen.
+                val dx = current.screenWidth / 3
+                val dy = current.screenHeight / 3
+                val (x2, y2) = when (args.str("direction")?.lowercase()) {
+                    "up" -> x to y - dy
+                    "left" -> x - dx to y
+                    "right" -> x + dx to y
+                    else -> x to y + dy
+                }
+                controller.swipe(x, y, x2.coerceIn(1, current.screenWidth - 1), y2.coerceIn(1, current.screenHeight - 1), 350)
+                "Swiped ${args.str("direction") ?: "down"} from the target."
+            }
+            element == null && verb == "long_press" -> { controller.longPress(point!!.first, point.second); "Long-pressed the target." }
+            element == null -> { controller.tap(point!!.first, point.second); "Tapped the target." }
+            verb == "type" -> controller.typeText(typed.orEmpty(), element, clear = args.bool("clear") ?: false, submit = args.bool("submit") ?: false)
             verb == "long_press" -> "Long-pressed the element (${controller.longClick(element)})."
             else -> "Tapped the element (${controller.click(element)})."
         }
@@ -365,6 +414,9 @@ private val screenAct = tool(
         screenBmp?.recycle()
     }
 }
+
+/** Ids of OCR targets in screen_act start here, above any element id. */
+private const val OCR_BASE = 10_000
 
 /** The chosen target as the verifier gets it: OCR text read in it, and a JPEG of only that rectangle. */
 private class SeenTarget(val text: String?, val file: java.io.File?)

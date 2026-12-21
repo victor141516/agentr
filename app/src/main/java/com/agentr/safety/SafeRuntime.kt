@@ -285,7 +285,7 @@ class SafeRuntime(private val graph: AppGraph) {
     }
 
     companion object {
-        const val MAX_QUARANTINE = 40
+        const val MAX_QUARANTINE = 80
         const val TAINT_WARNING = "El agente quiere leer él mismo el contenido no fiable de una caja. Si lo permites, la conversación " +
             "quedará contaminada y desde ese momento todas las acciones del agente te pedirán confirmación."
     }

@@ -49,7 +49,7 @@ The agent that holds the tools never reads untrusted content (web, messages, not
 | P5 | `QuarantineAnswer`: only closed forms (`yesno`, `choice` from the agent's options, `subset`, `number` in range, `date` validated by code). None taints: a date may be wrong but cannot inject. There is deliberately no free-text form, because no filter in code can tell data from instructions. Code reduces any other output to `unknown`. |
 | P6 | `SafePolicy.sanitize`: removes images, links, active HTML and tags. Links are kept for trusted destinations. |
 | DLP | `SafePolicy.leaks`: known secret formats, cards (Luhn), IBAN, and the user's own tokens, keys and PIN (exact match). A leak → refused. |
-| P8 | Per task: 40 quarantined calls. Steps are already limited by `maxSteps`. |
+| P8 | Per task: 80 quarantined calls (a `screen_act` counts once). Steps are already limited by `maxSteps`. |
 | Plan | With "Aprobar un plan" on, outputs need an approved plan, and `plan.allows(tool, destination)`. The plan's destinations must come from the user's words or be trusted. |
 | Boxes into memory or other agents | `acceptsBoxes=false` for `remember`, `schedule_task`, `install_skill`, `set_working_directory`, `ask_user`, `todo_write`, `create_conversation`, `send_to_conversation`. |
 | YOLO | Safe confirmations ignore YOLO and "always allow"; `approveAllPending` skips them. |
@@ -63,8 +63,10 @@ Everything untrusted is **yellow** (`ui/theme/DirtyColors`, web `--dirty`): box 
 `tap`, `long_press`, `double_tap`, `type_text` and `find_elements` are hidden in safe mode. `read_screen`, `take_screenshot` and `ocr_screen` are boxed. `screen_act(action)` works like this:
 
 1. The main agent describes the action in its own words.
-2. The **picker** (quarantined) sees the element list and a screenshot, and returns an element number, or, on screens without elements, a rectangle `x1,y1,x2,y2`, or none. Code validates the rectangle (`SafePolicy.pickedArea`: inside the screen, at most 15 % of it) and taps its centre.
+2. The **picker** (quarantined) sees the candidate elements, the lines OCR reads on the screenshot (as more numbered targets, ids from 10001, except for typing) and the screenshot, and returns a number, or a rectangle `x1,y1,x2,y2` in the image's pixels, or none. Code converts the rectangle to screen pixels, validates it (`SafePolicy.pickedArea`: inside, at most 15 % of the screen) and acts on its centre.
 3. The **verifier** (quarantined) sees only the action and the target, never the rest of the screen: for an element, its facts read by code (type, text, description, hint, id, app, whether it is inside a WebView); for a rectangle, that it is one. Code crops the target from the screenshot (only if it is at most 15 % of the screen) and runs on-device OCR on it: the text read goes with the facts. When OCR reads nothing and nothing else names the target (an icon), the verifier gets the crop image itself. It answers true or false. An injection elsewhere on the screen cannot reach it.
+Verbs: tap, long_press, type (`clear` replaces the field's text), swipe (`direction`, a third of the screen from the target's centre).
+
 4. **Code** asks the user only if the conversation is tainted. Typed text is substituted, sanitized and DLP-checked.
 5. The agent only learns what was done and which app is in front. When nothing matches, it gets the kind of screen, one of code's categories (loading, list, search, form…). To type, if no field is there yet, it looks again for about 2 s, since search bars appear after the tap.
 
