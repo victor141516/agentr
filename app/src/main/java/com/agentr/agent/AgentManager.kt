@@ -597,6 +597,7 @@ class AgentManager(private val graph: AppGraph) {
                         return Part.ToolResult(call.id, call.name, "The user did not allow this action.", status = ToolStatus.DENIED)
                     }
                     graph.safety.audit.log(id, "confirmed", tool.name)
+                    if (d.confirmation.taints) graph.safety.taint(id, tool.name)
                     runArgs = d.args
                     safeConfirmed = true
                 }

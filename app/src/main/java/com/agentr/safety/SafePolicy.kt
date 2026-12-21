@@ -39,6 +39,7 @@ object SafePolicy {
      */
     val CATALOG: Map<String, Safety> = mapOf(
         // Screen: reading it is reading untrusted content; acting on it goes through screen_act.
+        // wait reads the screen only with until_text (SafeRuntime boxes it then; a plain wait is clean).
         "read_screen" to dirty(), "take_screenshot" to dirty(), "ocr_screen" to dirty(), "wait" to dirty(),
         "find_elements" to hidden(dirty()),
         "tap" to hidden(clean(Kind.ACTION)), "long_press" to hidden(clean(Kind.ACTION)), "double_tap" to hidden(clean(Kind.ACTION)),

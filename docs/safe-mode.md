@@ -39,9 +39,9 @@ The agent that holds the tools never reads untrusted content (web, messages, not
 | Interception | `after()`: a tool with `returns=DIRTY` → box; the agent gets `box.describe()` only. Internal sources and level 3 pass through. |
 | Substitution | `before()`: `"box:ID"` as a whole string argument, or `{{box:ID}}` inside one, replaced by the content at run time (sanitized for outputs). |
 | P1 | `before()`: any box id in a `destinationArgs` value → refused. |
-| P2 / P7 | `before()`: an output with dirty box content, or after a dirty read in this task → out-of-band confirmation. Shell and file writes are always confirmed. Trusted destinations skip it, except at level 3. |
+| Confirmation | One rule (Víctor, 21-dic): nothing is confirmed while the agent itself has not read untrusted content. A tool that would bring untrusted content to the agent is confirmed with a warning, and accepting it **taints the conversation** (`Conversation.tainted`, persisted). From then on, every non-read action is confirmed. Reading into boxes does not taint, because the agent never reads them. Tools that deliver dirty content to the agent: dirty reads at level 3, `quarantine_ask` with `date` or `text`. |
 | P3 / P4 | The main agent has no tool to read a box; quarantined calls have `tools = emptyList()`. |
-| P5 | `SafePolicy.yesNo`. |
+| P5 | `QuarantineAnswer`: closed forms (`yesno`, `choice` from the agent's options, `subset`, `number` in range) are clean and run freely; `date` and `text` are dirty (confirm and taint). Code reduces any other output to `unknown`. |
 | P6 | `SafePolicy.sanitize`: removes images, links, active HTML and tags. Links are kept for trusted destinations. |
 | DLP | `SafePolicy.leaks`: known secret formats, cards (Luhn), IBAN, and the user's own tokens, keys and PIN (exact match). A leak → refused. |
 | P8 | Per task: 40 quarantined calls. Steps are already limited by `maxSteps`. |
@@ -56,8 +56,10 @@ The agent that holds the tools never reads untrusted content (web, messages, not
 1. The main agent describes the action in its own words.
 2. The **picker** (quarantined) sees the element list and a screenshot, and returns an element number, x,y, or none.
 3. The **verifier** (quarantined) sees only the action and that element's facts, read by code: type, text, description, hint, id, app, and whether it is inside a WebView. It answers true or false. An injection elsewhere on the screen cannot reach it.
-4. **Code** asks the user when the element is in a web page, its text reads like an action with consequences (send, pay, delete, accept…), it is a coordinate tap, or the agent types after reading untrusted content. Typed text is substituted, sanitized and DLP-checked.
-5. The agent only learns what was done and which app is in front.
+4. **Code** asks the user only if the conversation is tainted. Typed text is substituted, sanitized and DLP-checked.
+5. The agent only learns what was done and which app is in front. When nothing matches, it gets the kind of screen, one of code's categories (loading, list, search, form…). To type, if no field is there yet, it looks again for about 2 s, since search bars appear after the tap.
+
+`wait` without `until_text` reads nothing and is not boxed.
 
 Residual risk: a page can label a malicious button with an innocent text. Web elements are therefore always confirmed.
 

@@ -394,7 +394,12 @@ fun ChatScreen(
                 title = {
                     ChatTitle(
                         title = c.title,
-                        subtitle = (if (graph.settings.settings.collectAsStateWithLifecycle().value.safeMode) "🛡 Modo seguro · " else "") + when {
+                        subtitle = (when {
+                            !graph.settings.settings.collectAsStateWithLifecycle().value.safeMode -> ""
+                            // Tainted: the agent read untrusted content, so every action is confirmed.
+                            c.tainted -> "⚠ Contaminada: todo se confirma · "
+                            else -> "🛡 Modo seguro · "
+                        }) + when {
                             // The working directory is what matters most in a project conversation.
                             c.workingDirectory != null -> "📁 " + c.workingDirectory.substringAfterLast('/').ifEmpty { c.workingDirectory }
                             method == null -> "Sin cuenta conectada"

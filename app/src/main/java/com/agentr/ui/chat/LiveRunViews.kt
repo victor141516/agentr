@@ -222,7 +222,13 @@ private fun ApprovalCard(request: ApprovalRequest, haptics: Boolean, onApproval:
                 // Safe mode: what code built from the boxes, never a model's summary.
                 Text(request.toolTitle, style = MaterialTheme.typography.labelLarge)
                 if (safe.destination.isNotBlank()) Text("Destino: ${safe.destination}", style = MaterialTheme.typography.bodyMedium)
-                safe.warnings.forEach { Text("⚠ $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                if (safe.taints) Text(
+                    "Si lo permites, esta conversación quedará contaminada y todas las acciones siguientes del agente te pedirán confirmación.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                safe.warnings.filter { !safe.taints || it != com.agentr.safety.SafeRuntime.TAINT_WARNING }
+                    .forEach { Text("⚠ $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
                 Text("Contenido real:", style = MaterialTheme.typography.labelMedium)
                 SafeContentBox(safe.content)
                 Text("Origen: ${safe.provenance}", style = MaterialTheme.typography.bodySmall)

@@ -62,17 +62,28 @@ private val quarantineAsk = tool(
     name = "quarantine_ask",
     title = "Preguntar sobre contenido aislado",
     category = ToolCategory.INTERACTION,
-    description = "Safe mode: a separate model with no tools answers a yes/no question about the given boxes. The answer is exactly true, " +
-        "false or unknown (anything else becomes unknown), so it is safe to decide on. Use it to branch (\"does this e-mail ask for a meeting?\").",
+    description = "Safe mode: the way to LEARN something from boxes. A separate model with no tools reads them and answers your " +
+        "question in a form code checks: 'yesno' (default: true/false/unknown), 'choice' (exactly one of your options, e.g. " +
+        "[\"invoice\",\"meeting\",\"ad\",\"other\"]), 'subset' (any of your options, or none), 'number' (between min and max). These are " +
+        "closed: you get only your own words back, with no confirmation. 'date' (YYYY-MM-DD[THH:MM]) and 'text' (a short free answer) " +
+        "bring the content's own data to you: the user must confirm, and the conversation becomes tainted (every later action is " +
+        "confirmed), so prefer closed questions.",
     parameters = schema {
         stringArray("boxes", "Box ids to read", required = true)
-        string("question", "A yes/no question, in your own words", required = true)
+        string("question", "The question, in your own words", required = true)
+        string("answer", "Answer form (default yesno)", enum = listOf("yesno", "choice", "subset", "number", "date", "text"))
+        stringArray("options", "For choice/subset: the allowed answers, written by you")
+        integer("min", "For number: smallest allowed")
+        integer("max", "For number: largest allowed")
+        integer("max_chars", "For text: longest answer (default 200)")
     },
     summary = { a -> "¿${a.str("question").orEmpty().ellipsize(70)}?" },
 ) { args ->
     val ids = args.boxIds("boxes")
     requireBoxes(ids)
-    ok(graph.safety.quarantine.yesNo(conversationId, ids, args.reqStr("question")))
+    val answer = QuarantineAnswer.from(args)
+    val result = graph.safety.quarantine.ask(conversationId, ids, args.reqStr("question"), answer)
+    ok(if (answer.dirty) "Answer (untrusted data from the content): $result" else result)
 }
 
 private val showToUser = tool(
@@ -175,20 +186,37 @@ private val screenAct = tool(
     ScreenSession.remember(snapshot, isVirtual(args))
     graph.safety.markDirtyRead(conversationId)
     if (!graph.safety.countQuarantine(conversationId)) fail("Too many quarantined calls in this task (limit ${SafeRuntime.MAX_QUARANTINE}).")
-    val candidates = snapshot.elements.filter { if (verb == "type") it.editable else it.interactive }
+    // To type, a field may appear a moment after tapping (search bars): look again briefly before giving up.
+    var candidates = snapshot.elements.filter { if (verb == "type") it.editable else it.interactive }
+    var current = snapshot
+    if (verb == "type" && candidates.isEmpty()) {
+        repeat(3) {
+            if (candidates.isEmpty()) {
+                kotlinx.coroutines.delay(700)
+                current = controller.snapshot()
+                candidates = current.elements.filter { it.editable }
+            }
+        }
+        if (candidates.isNotEmpty()) ScreenSession.remember(current, isVirtual(args))
+    }
     val lines = candidates.joinToString("\n") { it.line() }
     // A screenshot helps the picker when the element list is poor; it is never sent to the main agent.
     val shot = runCatching {
         val bmp = controller.screenshot()
         try { ScreenImages.save(context, bmp, candidates) } finally { bmp.recycle() }
     }.getOrNull()
-    val pick = graph.safety.quarantine.pick(action, lines, candidates.size, shot?.file?.absolutePath, snapshot.screenWidth, snapshot.screenHeight)
+    val pick = graph.safety.quarantine.pick(action, lines, candidates.size, shot?.file?.absolutePath, current.screenWidth, current.screenHeight)
     shot?.file?.delete()
-    val element = pick.element?.let { n -> candidates.firstOrNull { it.id == n } ?: snapshot.byId(n)?.takeIf { it in candidates } }
+    val element = pick.element?.let { n -> candidates.firstOrNull { it.id == n } ?: current.byId(n)?.takeIf { it in candidates } }
     val point = pick.point
     if (element == null && point == null) {
-        graph.safety.audit.log(conversationId, "screen", "pick: none for '${action.take(60)}'")
-        return@tool ok("No element on screen matches the action (app: ${snapshot.app.describe()}). Try another wording, scroll, or open the right screen first.")
+        // Where it is, without any screen text: a category from code's own list.
+        val kind = runCatching { graph.safety.quarantine.screenKind(current.elements.joinToString("\n") { it.line() }, null) }.getOrDefault("unknown")
+        graph.safety.audit.log(conversationId, "screen", "pick: none for '${action.take(60)}' (screen: $kind)")
+        return@tool ok(
+            "No element on screen matches the action. The screen looks like: $kind (app: ${current.app.describe()}). " +
+                "Wait if it is loading, go back or open the right screen, or describe the element differently.",
+        )
     }
     // Facts about the element, from code: the verifier never sees the rest of the screen.
     val facts = element?.let {
@@ -210,13 +238,9 @@ private val screenAct = tool(
     val label = element?.let { listOfNotNull(it.label, it.description, it.hint).joinToString(" ") }.orEmpty()
     val text = args.str("text")
     val typedFromBox = text != null && SafePolicy.mentionsBox(text)
-    val confirmReason = when {
-        element == null -> "Toque por coordenadas en una pantalla sin elementos"
-        element.inWeb -> "El elemento está en una página web"
-        SafePolicy.consequential(label) -> "El botón parece una acción con efectos"
-        verb == "type" && (typedFromBox || graph.safety.dirtyRead(conversationId)) -> "Escribir texto después de leer contenido no fiable"
-        else -> null
-    }
+    // Same rule as every tool: confirm only once the agent itself has read untrusted content.
+    val confirmReason = if (graph.safety.isTainted(conversationId))
+        "La conversación está contaminada: el agente ya ha leído contenido no fiable, así que todas sus acciones se confirman." else null
     val typed = text?.let { t ->
         if (!typedFromBox) t else SafePolicy.substitute(t) { id -> graph.safety.boxes.content(conversationId, id)?.let { SafePolicy.sanitize(it).text } }
     }
@@ -232,7 +256,7 @@ private val screenAct = tool(
         val approved = graph.agent.requestSafeConfirmation(
             conversationId, callId,
             SafeRuntime.Confirmation(
-                what, snapshot.app.describe(), typed ?: facts,
+                what, current.app.describe(), typed ?: facts,
                 "Elegido por un modelo aislado que vio la pantalla y comprobado por otro que solo vio este elemento.",
                 listOf(confirmReason),
             ),

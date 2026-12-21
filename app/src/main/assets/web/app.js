@@ -241,7 +241,8 @@ function renderChat(scroll) {
   const c = state.current;
   const stick = scroll || nearBottom();
   $('chat-title').textContent = c.title;
-  $('chat-sub').innerHTML = c.workingDirectory ? ICON.folder + ' ' + esc(c.workingDirectory) : '';
+  const safe = c.safeMode ? (c.tainted ? '\u26a0 Contaminada: todo se confirma \u00b7 ' : '\ud83d\udee1 Modo seguro \u00b7 ') : '';
+  $('chat-sub').innerHTML = esc(safe) + (c.workingDirectory ? ICON.folder + ' ' + esc(c.workingDirectory) : '');
   ['act-pin', 'act-rename', 'act-delete'].forEach((x) => $(x).classList.remove('hidden'));
   $('act-pin').textContent = c.pinned ? 'Desfijar' : 'Fijar';
   $('composer').classList.remove('hidden');

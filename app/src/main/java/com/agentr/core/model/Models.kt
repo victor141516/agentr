@@ -28,6 +28,11 @@ data class Conversation(
     val inputDraft: String = "",
     /** The agent's task list for the current work (todo_write); empty = no list. */
     val todo: List<TodoItem> = emptyList(),
+    /**
+     * Safe mode: the agent itself read untrusted content (accepted by the user). From then on every action of this
+     * conversation is confirmed. Reading into boxes does not taint; only content that reaches the agent does.
+     */
+    val tainted: Boolean = false,
 )
 
 @Serializable

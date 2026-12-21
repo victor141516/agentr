@@ -77,6 +77,8 @@ class SafeRuntime(private val graph: AppGraph) {
         /** Where that text comes from (box ids, types and origins). */
         val provenance: String,
         val warnings: List<String> = emptyList(),
+        /** Accepting it taints the conversation (the agent will read untrusted content). */
+        val taints: Boolean = false,
     )
 
     /**
@@ -118,43 +120,66 @@ class SafeRuntime(private val graph: AppGraph) {
         val usedBoxes = referenced.toList()
         val substituted = if (usedBoxes.isEmpty()) args else substitute(conversationId, args, sanitize = safety.kind == SafePolicy.Kind.OUTPUT,
             keepLinks = trustedDestination(safety, args, settings))
-        val dirtyContent = usedBoxes.any { boxes.get(conversationId, it)?.trust == BoxStore.Trust.DIRTY }
 
-        if (safety.kind != SafePolicy.Kind.OUTPUT) return Decision.Run(substituted)
-
-        // Outputs: decide whether to confirm (P2, P7), and scan what goes out (DLP).
+        // DLP on anything that leaves, always: secrets are blocked, not confirmed.
         val dest = destinationOf(safety, args)
-        val trusted = dest.isNotEmpty() && SafePolicy.trusted(dest, settings.safeTrustedDestinations)
-        val leaks = SafePolicy.leaks(substituted.toString(), knownSecrets())
-        val warnings = buildList {
-            if (leaks.isNotEmpty()) add("Contiene datos sensibles: ${leaks.joinToString { it.kind }}. Se ha bloqueado.")
-            if (dest.isNotEmpty() && !trusted && !SafePolicy.fromUser(dest, userTexts(conversationId))) add("El destino no aparece en lo que has escrito.")
+        if (safety.kind == SafePolicy.Kind.OUTPUT) {
+            val leaks = SafePolicy.leaks(substituted.toString(), knownSecrets())
+            if (leaks.isNotEmpty()) {
+                audit.log(conversationId, "blocked", "$tool: DLP ${leaks.joinToString { it.kind }}")
+                return Decision.Refuse("Blocked by safe mode: the content would send sensitive data (${leaks.joinToString { it.kind }}). It was not sent.")
+            }
         }
-        if (leaks.isNotEmpty()) {
-            audit.log(conversationId, "blocked", "$tool: DLP ${leaks.joinToString { it.kind }}")
-            return Decision.Refuse("Blocked by safe mode: the content would send sensitive data (${leaks.joinToString { it.kind }}). It was not sent.")
-        }
-        val mustConfirm = when {
-            // Free shell commands and file writes: always (spec §5).
-            tool in ALWAYS_CONFIRM -> true
-            trusted && settings.safeModeLevel < 3 -> false
-            // P2: the content derives from a dirty box.
-            dirtyContent -> true
-            // P7: untrusted content was read in this task.
-            t.dirtyRead -> true
-            // Level 3: every output.
-            settings.safeModeLevel >= 3 -> true
-            else -> false
-        }
-        if (!mustConfirm) return Decision.Run(substituted)
-        val content = contentFor(conversationId, args, usedBoxes, substituted)
-        val provenance = if (usedBoxes.isEmpty()) {
-            if (t.dirtyRead) "Escrito por el agente después de leer contenido no fiable en esta tarea." else "Escrito por el agente."
-        } else usedBoxes.joinToString("\n") { id ->
+
+        // Confirmation, in one rule: nothing is confirmed while the agent itself has not read untrusted content. The
+        // read that would bring it in is confirmed (warning that the conversation becomes tainted), and from then on
+        // every action is. Boxes do not count: the agent never reads them.
+        val tainted = isTainted(conversationId)
+        val readsDirty = deliversDirty(tool, args, settings)
+        val confirmReason = when {
+            readsDirty && !tainted -> TAINT_WARNING
+            tainted && safety.kind != SafePolicy.Kind.READ -> "La conversación está contaminada: el agente ya ha leído contenido no fiable, así que todas sus acciones se confirman."
+            else -> null
+        } ?: return Decision.Run(substituted)
+
+        val content = if (readsDirty && !tainted) "El resultado de esta herramienta llegará al agente sin aislar.\n\n${summaryOfCall(tool, args)}"
+        else contentFor(conversationId, args, usedBoxes, substituted)
+        val provenance = if (usedBoxes.isEmpty()) "Escrito por el agente." else usedBoxes.joinToString("\n") { id ->
             val b = boxes.get(conversationId, id)!!
-            "${b.type} de ${b.origin}" + if (b.taint.isNotEmpty()) " (a partir de ${b.taint.size} caja(s))" else ""
+            "Caja: ${b.type} de ${b.origin}" + if (b.taint.isNotEmpty()) " (a partir de ${b.taint.size} caja(s))" else ""
         }
-        return Decision.Confirm(substituted, Confirmation(tool, dest, content, provenance, warnings))
+        val warnings = buildList {
+            add(confirmReason)
+            if (dest.isNotEmpty() && !SafePolicy.fromUser(dest, userTexts(conversationId)) &&
+                !SafePolicy.trusted(dest, settings.safeTrustedDestinations)) add("El destino no aparece en lo que has escrito.")
+        }
+        return Decision.Confirm(substituted, Confirmation(tool, dest, content, provenance, warnings, taints = readsDirty && !tainted))
+    }
+
+    /**
+     * Whether running [tool] would put untrusted content in front of the agent itself: a dirty read at level 3 (no
+     * boxes), or a quarantine answer that is free data (a date, a free text) rather than a closed choice.
+     */
+    fun deliversDirty(tool: String, args: JsonObject, settings: AppSettings): Boolean {
+        if (tool == "quarantine_ask") return QuarantineAnswer.from(args).dirty
+        if (tool == "read_box") return true
+        val s = SafePolicy.safety(tool)
+        return s.returns == SafePolicy.Returns.DIRTY && settings.safeModeLevel >= 3 && !internalSource(tool, args, settings) &&
+            !(tool == "wait" && args["until_text"] == null)
+    }
+
+    private fun summaryOfCall(tool: String, args: JsonObject): String =
+        "$tool(" + args.entries.joinToString(", ") { (k, v) -> "$k=${(v as? JsonPrimitive)?.content ?: v}".take(200) } + ")"
+
+    // ---- Taint of the conversation (persisted) -----------------------------------------------------------------
+
+    fun isTainted(conversationId: String): Boolean = graph.conversations.get(conversationId)?.tainted == true
+
+    /** The user accepted a read that brings untrusted content to the agent: the conversation is tainted for good. */
+    fun taint(conversationId: String, why: String) {
+        if (isTainted(conversationId)) return
+        graph.conversations.update(conversationId, touch = false) { it.copy(tainted = true) }
+        audit.log(conversationId, "tainted", why)
     }
 
     private fun destinationOf(safety: SafePolicy.Safety, args: JsonObject): String =
@@ -211,7 +236,10 @@ class SafeRuntime(private val graph: AppGraph) {
         val safety = SafePolicy.safety(tool)
         if (safety.returns != SafePolicy.Returns.DIRTY || out.isError) return out
         if (internalSource(tool, args, settings)) return out
+        // Waiting a fixed time reads nothing.
+        if (tool == "wait" && args["until_text"] == null) return out
         task(conversationId).dirtyRead = true
+        // Level 3: the content reaches the agent (the read was confirmed and tainted the conversation in before()).
         if (settings.safeModeLevel >= 3) return out
         val box = boxes.put(
             conversationId, typeOf(tool), originOf(tool, args), out.text,
@@ -252,7 +280,8 @@ class SafeRuntime(private val graph: AppGraph) {
 
     companion object {
         const val MAX_QUARANTINE = 40
-        private val ALWAYS_CONFIRM = setOf("run_shell", "write_file", "edit_file")
+        const val TAINT_WARNING = "Esta herramienta devuelve contenido no fiable directamente al agente. Si lo permites, la conversación " +
+            "quedará contaminada y desde ese momento todas las acciones del agente te pedirán confirmación."
     }
 }
 
