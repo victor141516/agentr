@@ -151,11 +151,31 @@ class AccessibilityController(
         }
     }
 
-    override suspend fun tap(x: Int, y: Int) =
-        dispatch(GestureDescription.StrokeDescription(clampedPath(x to y), 0, TAP_MS))
+    /**
+     * Android 14+ "accessibility data sensitive" windows (Google's account picker, some payment and password
+     * screens) hide their tree from this service and drop the gestures it injects. When the active window shows no
+     * tree, coordinate input goes through the privileged shell (`input`), which those windows accept.
+     */
+    private suspend fun shellInput(command: String): Boolean {
+        val sh = shell ?: return false
+        val hidden = withContext(Dispatchers.Main) {
+            val root = service.rootInActiveWindow
+            root == null || root.childCount == 0
+        }
+        if (!hidden) return false
+        val r = sh.exec(command, 5_000)
+        return r.isSuccess
+    }
 
-    override suspend fun longPress(x: Int, y: Int) =
+    override suspend fun tap(x: Int, y: Int) {
+        if (shellInput("input tap $x $y")) return
+        dispatch(GestureDescription.StrokeDescription(clampedPath(x to y), 0, TAP_MS))
+    }
+
+    override suspend fun longPress(x: Int, y: Int) {
+        if (shellInput("input swipe $x $y $x $y $LONG_PRESS_MS")) return
         dispatch(GestureDescription.StrokeDescription(clampedPath(x to y), 0, LONG_PRESS_MS))
+    }
 
     override suspend fun doubleTap(x: Int, y: Int) {
         val path = clampedPath(x to y)
@@ -165,8 +185,10 @@ class AccessibilityController(
         )
     }
 
-    override suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long) =
+    override suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long) {
+        if (shellInput("input swipe $x1 $y1 $x2 $y2 $durationMs")) return
         dispatch(GestureDescription.StrokeDescription(clampedPath(x1 to y1, x2 to y2), 0, durationMs))
+    }
 
     // ---- Node actions ----
 

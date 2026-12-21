@@ -306,17 +306,21 @@ private val screenAct = tool(
         action, lines, ids, shot?.file?.absolutePath, current.screenWidth, current.screenHeight,
         shot?.info?.imageWidth ?: current.screenWidth, shot?.info?.imageHeight ?: current.screenHeight,
     )
-    shot?.file?.delete()
     val ocrPicked = pick.element?.let { n -> ocrTargets.firstOrNull { it.first.first == n } }
     val element = if (ocrPicked != null) null else
         pick.element?.let { n -> candidates.firstOrNull { it.id == n } ?: current.byId(n)?.takeIf { it in candidates } }
     val area = ocrPicked?.first?.second ?: pick.area
+    shot?.file?.delete()
     if (verb == "type" && element == null && area != null) {
         return@tool ok("No text field matches the action. Tap the field first, then type.")
     }
     if (element == null && area == null) {
         // Where it is, without any screen text: a category from code's own list.
-        val kind = runCatching { graph.safety.quarantine.screenKind(current.elements.joinToString("\n") { it.line() }, null) }.getOrDefault("unknown")
+        // With the screenshot: screens without elements (pickers, web views) are only recognisable by sight.
+        val kind = runCatching {
+            graph.safety.quarantine.screenKind(current.elements.joinToString("\n") { it.line() }, shot?.file?.absolutePath)
+        }.getOrDefault("unknown")
+        shot?.file?.delete()
         graph.safety.audit.log(conversationId, "screen", "pick: none for '${action.take(60)}' (screen: $kind)")
         return@tool ok(
             "No element on screen matches the action. The screen looks like: $kind (app: ${current.app.describe()}). " +
