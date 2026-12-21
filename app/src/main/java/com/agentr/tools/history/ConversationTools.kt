@@ -35,9 +35,28 @@ private const val TOOL_TEXT_CHARS = 300
 private fun ToolContext.conversation(id: String): Conversation =
     graph.conversations.get(id) ?: fail("No conversation with id '$id'. Use list_conversations or search_conversations.")
 
+/**
+ * Safe mode: a conversation is clean when it was created in safe mode and its agent never read untrusted content.
+ * From a safe conversation, the others' titles and text are untrusted (they may hold anything): their titles are
+ * hidden and what is read from them goes into a box. The current conversation is what the agent already knows.
+ */
+private fun Conversation.clean() = safeMode && !tainted
+
+private fun ToolContext.guarded(c: Conversation) = settings.safeMode && c.id != conversationId && !c.clean()
+
+/** Safe mode: [text] read from not-clean conversations goes into a box; the agent gets its reference. */
+private fun ToolContext.boxed(text: String, origin: String): String {
+    val box = graph.safety.boxes.put(conversationId, "conversacion", origin, text)
+    graph.safety.markDirtyRead(conversationId)
+    graph.safety.audit.log(conversationId, "boxed", "${box.id} from $origin (${box.size} chars)")
+    return box.describe()
+}
+
 /** One line describing a conversation, for lists and search results. */
-private fun ToolContext.headline(c: Conversation): String = buildString {
-    append("[").append(c.id).append("] ").append(c.title)
+private fun ToolContext.headline(c: Conversation, reveal: Boolean = false): String = buildString {
+    append("[").append(c.id).append("] ")
+    if (guarded(c) && !reveal) append("(title hidden: not clean)") else append(c.title)
+    if (settings.safeMode && c.id != conversationId) append(if (c.clean()) " — clean" else " — NOT clean (untrusted content)")
     append(" — updated ").append(formatTime(c.updatedAt))
     append(" — ").append(c.messages.size).append(" messages (#0-#${c.messages.size - 1})")
     if (c.pinned) append(" — pinned")
@@ -49,7 +68,8 @@ private val listConversations = tool(
     name = "list_conversations",
     title = "Listar conversaciones",
     category = HISTORY,
-    description = "List the user's Agentr conversations (chats with you, including routine runs), most recent first, with ids, titles, dates and message counts. Use read_conversation to read one.",
+    description = "List the user's Agentr conversations (chats with you, including routine runs), most recent first, with ids, titles, dates and message counts. Use read_conversation to read one. " +
+        "In safe mode each one is marked clean or NOT clean, and the titles of the not-clean ones are hidden.",
     parameters = schema {
         integer("limit", "Maximum number of conversations (default 20, max 100)")
         integer("offset", "Skip this many (for paging, default 0)")
@@ -73,7 +93,8 @@ private val searchConversations = tool(
     name = "search_conversations",
     title = "Buscar en conversaciones",
     category = HISTORY,
-    description = "Search all Agentr conversations for a word or phrase (case and accent insensitive) in titles and messages. Returns matching conversations with short snippets and message numbers; read more with read_conversation.",
+    description = "Search all Agentr conversations for a word or phrase (case and accent insensitive) in titles and messages. Returns matching conversations with short snippets and message numbers; read more with read_conversation. " +
+        "In safe mode, matches in not-clean conversations go into a box (ask the quarantined agent about it, e.g. which conversation id is the one you need).",
     parameters = schema {
         string("query", "Text to look for", required = true)
         boolean("include_tools", "Also search tool calls and their results (default false)")
@@ -95,15 +116,23 @@ private val searchConversations = tool(
         }.take(limit).toList()
     }
     if (results.isEmpty()) return@tool ok("No conversation mentions \"${args.str("query")}\".")
-    ok(buildString {
-        results.forEach { (c, titleHit, snippets) ->
-            append(headline(c))
+    fun render(list: List<Triple<Conversation, Boolean, List<String>>>) = buildString {
+        list.forEach { (c, titleHit, snippets) ->
+            append(headline(c, reveal = true))
             if (titleHit) append(" — title matches")
             append('\n')
             snippets.take(3).forEach { append("  ").append(it).append('\n') }
             if (snippets.size > 3) append("  … ${snippets.size - 3} more matches\n")
         }
-    }.trimEnd())
+    }.trimEnd()
+    val (hidden, open) = results.partition { guarded(it.first) }
+    if (hidden.isEmpty()) return@tool ok(render(open))
+    ok(buildString {
+        if (open.isNotEmpty()) append(render(open)).append("\n\n")
+        append("${hidden.size} not-clean conversation(s) also match; their ids, titles and snippets went into a box: ")
+        append(boxed(render(hidden), "search_conversations(query=${args.str("query").orEmpty().take(60)})"))
+        append(". Use quarantine_ask on it (e.g. a choice among these ids: ${hidden.joinToString { it.first.id }}) to find the one you need.")
+    })
 }
 
 private val readConversation = tool(
@@ -140,6 +169,10 @@ private val readConversation = tool(
         }
         if (next < c.messages.size) append("… messages #$next-#${c.messages.size - 1} not shown (use offset=$next).")
     }
+    if (guarded(c)) {
+        return@tool ok("Conversation [${c.id}] is not clean: its transcript went into a box: " +
+            boxed(headline(c, reveal = true) + "\n" + text.substringAfter('\n').trimEnd(), "read_conversation(id=${c.id})") + ".")
+    }
     ok(text.trimEnd())
 }
 
@@ -157,7 +190,7 @@ private val renameConversation = tool(
     val c = conversation(args.reqStr("id"))
     val title = args.reqStr("title").trim().ellipsize(120)
     graph.conversations.rename(c.id, title)
-    ok("Renamed [${c.id}] from \"${c.title}\" to \"$title\".")
+    ok(if (guarded(c)) "Renamed [${c.id}] to \"$title\"." else "Renamed [${c.id}] from \"${c.title}\" to \"$title\".")
 }
 
 private val deleteConversation = tool(
@@ -173,7 +206,7 @@ private val deleteConversation = tool(
     if (c.id == conversationId) fail("This is the current conversation; it cannot delete itself.")
     if (graph.agent.isRunning(c.id)) fail("That conversation is running right now; stop it first.")
     io { graph.conversations.delete(c.id) }
-    ok("Deleted [${c.id}] \"${c.title}\".")
+    ok(if (guarded(c)) "Deleted [${c.id}]." else "Deleted [${c.id}] \"${c.title}\".")
 }
 
 /** Longest wait for another conversation's agent in one call; the tool call itself is cut at 180 s. */
@@ -204,6 +237,12 @@ private suspend fun ToolContext.deliver(c: Conversation, text: String, waitS: In
     } != null
     val now = graph.conversations.get(c.id) ?: return "Conversation [${c.id}] was deleted meanwhile."
     val reply = lastReply(now)
+    // Safe mode: a reply from a conversation that is (or became) not clean is untrusted.
+    if (guarded(now) && reply.isNotBlank()) {
+        val ref = boxed(reply, "reply of conversation ${c.id}")
+        return (if (!done) "Still working after $waitS s in [${c.id}]; partial reply" else "Reply in [${c.id}]") +
+            " (not clean) went into a box: $ref."
+    }
     return when {
         !done -> "Still working after $waitS s in [${c.id}]. Partial reply so far:\n${reply.ifBlank { "(nothing yet)" }}\nCheck again later with read_conversation."
         reply.isBlank() -> "Its agent finished in [${c.id}] without a text reply; read_conversation shows what it did."
@@ -235,7 +274,8 @@ private val createConversation = tool(
     if (dir != null && dir != graph.conversations.get(conversationId)?.workingDirectory) {
         fail("working_directory must be this conversation's approved working directory; the other agent can ask the user with set_working_directory.")
     }
-    val c = graph.conversations.create(title)
+    // A safe conversation only creates safe ones: otherwise its agent could do through the other what it may not.
+    val c = graph.conversations.create(title, safeMode = settings.safeMode || graph.conversations.safeModeDefault())
     if (dir != null) graph.conversations.update(c.id, touch = false) { it.copy(workingDirectory = dir) }
     val message = args.str("message")?.trim().orEmpty()
     if (message.isEmpty()) return@tool ok("Created [${c.id}] \"$title\". Send it work with send_to_conversation.")

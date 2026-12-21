@@ -22,6 +22,8 @@ sealed interface ChatItem {
     data class Images(override val key: String, val paths: List<String>) : ChatItem
     /** Files delivered by share_file, shown as tappable cards. */
     data class Files(override val key: String, val paths: List<String>) : ChatItem
+    /** Safe mode: content shown to the user by show_to_user (the model never saw it). */
+    data class Shown(override val key: String, val box: com.agentr.safety.ShownBox) : ChatItem
     data class Tools(override val key: String, val calls: List<ToolCallUi>) : ChatItem
     data class Error(override val key: String, val message: String) : ChatItem
 
@@ -40,7 +42,14 @@ sealed interface ChatItem {
 }
 
 /** Builds list rows in chronological order. Tool results from TOOL messages are attached to their calls by id. */
-fun buildChatItems(messages: List<ChatMessage>): List<ChatItem> {
+/**
+ * [slots]: safe mode puts the boxes' values in the agent's text for the user's eyes ({{box:ID}} → value; marked = with the
+ * untrusted markers for display, unmarked for copying). Identity by default.
+ */
+fun buildChatItems(
+    messages: List<ChatMessage>,
+    slots: (text: String, marked: Boolean) -> String = { t, _ -> t },
+): List<ChatItem> {
     val results = HashMap<String, Part.ToolResult>()
     messages.forEach { m -> if (m.role == Role.TOOL) m.parts.forEach { if (it is Part.ToolResult) results[it.callId] = it } }
 
@@ -57,6 +66,8 @@ fun buildChatItems(messages: List<ChatMessage>): List<ChatItem> {
             out += ChatItem.Tools("t-${pendingCalls.first().call.id}", pendingCalls.toList())
             val files = pendingCalls.flatMap { it.result?.files.orEmpty() }
             if (files.isNotEmpty()) out += ChatItem.Files("d-${pendingCalls.first().call.id}", files)
+            pendingCalls.mapNotNull { c -> c.result?.shown?.let { c.call.id to it } }
+                .forEach { (id, box) -> out += ChatItem.Shown("s-$id", box) }
             pendingCalls.clear()
         }
     }
@@ -102,9 +113,9 @@ fun buildChatItems(messages: List<ChatMessage>): List<ChatItem> {
                             flushCalls(); out += ChatItem.Reasoning("r-$key", part.summary.trim())
                         }
                         is Part.Text -> if (part.text.isNotBlank()) {
-                            flushCalls(); out += ChatItem.Text("x-$key", part.text.trim())
+                            flushCalls(); out += ChatItem.Text("x-$key", slots(part.text.trim(), true))
                             if (turnText.isNotEmpty()) turnText.append("\n\n")
-                            turnText.append(part.text.trim())
+                            turnText.append(slots(part.text.trim(), false))
                         }
                         is Part.Image -> {
                             flushCalls(); out += ChatItem.Images("i-$key", listOf(part.path))

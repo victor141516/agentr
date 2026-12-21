@@ -244,6 +244,8 @@ private fun ToolCallDetails(call: Part.ToolCall, result: Part.ToolResult?, onOpe
                     text = if (long && !showAll) result.content.take(RESULT_PREVIEW_CHARS).trimEnd() + "…" else result.content,
                     wrap = true,
                     isError = result.isError || result.status == ToolStatus.ERROR,
+                    // Safe mode: read_box handed untrusted content to the agent.
+                    dirty = call.name == "read_box" && !result.isError,
                 )
                 if (long) {
                     TextButton(onClick = { showAll = !showAll }) { Text(if (showAll) "ver menos" else "ver más") }
@@ -262,10 +264,11 @@ private fun DetailLabel(text: String) {
 }
 
 @Composable
-fun MonoBox(text: String, modifier: Modifier = Modifier, wrap: Boolean = false, isError: Boolean = false) {
+fun MonoBox(text: String, modifier: Modifier = Modifier, wrap: Boolean = false, isError: Boolean = false, dirty: Boolean = false) {
     val style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 17.sp)
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        color = if (dirty) com.agentr.ui.theme.DirtyColors.container else MaterialTheme.colorScheme.surfaceContainerHighest,
+        border = if (dirty) androidx.compose.foundation.BorderStroke(1.dp, com.agentr.ui.theme.DirtyColors.accent) else null,
         contentColor = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
         shape = MaterialTheme.shapes.small,
         modifier = modifier.fillMaxWidth(),

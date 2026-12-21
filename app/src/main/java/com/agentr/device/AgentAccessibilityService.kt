@@ -63,9 +63,13 @@ class AgentAccessibilityService : AccessibilityService() {
     private fun onWindowStateChanged(event: AccessibilityEvent, pkg: String, own: Boolean) {
         val windowType = windows.firstOrNull { it.id == event.windowId }?.type
         if (windowType == AccessibilityWindowInfo.TYPE_INPUT_METHOD || windowType == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) return
+        // The keyboard's window is often gone from `windows` by the time the event arrives: never take it for the app.
+        if (isKeyboard(pkg)) return
         val activity = event.className?.toString()?.takeIf { isActivity(pkg, it) }
         // Agentr only becomes the foreground app through one of its activities, never through the pill's window.
         if (own && activity == null) return
+        // Notices and other system windows pass over the app: they must not make it forget its activity.
+        if (activity == null && windowType != AccessibilityWindowInfo.TYPE_APPLICATION) return
         val current = foreground.value
         foreground.value = when {
             activity != null -> ForegroundApp(pkg, activity)
@@ -73,6 +77,11 @@ class AgentAccessibilityService : AccessibilityService() {
             else -> current
         }
     }
+
+    private fun isKeyboard(pkg: String): Boolean = runCatching {
+        android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.DEFAULT_INPUT_METHOD)
+            ?.substringBefore('/') == pkg
+    }.getOrDefault(false)
 
     private fun isActivity(pkg: String, cls: String): Boolean = activityCache.getOrPut(ComponentName(pkg, cls)) {
         runCatching { packageManager.getActivityInfo(ComponentName(pkg, cls), 0) }.isSuccess
@@ -97,10 +106,31 @@ class AgentAccessibilityService : AccessibilityService() {
         }
     }
 
-    /** App in the foreground, from window events (falls back to the active window). */
-    fun foregroundApp(): ForegroundApp =
-        foreground.value.takeIf { it.packageName != null }
-            ?: ForegroundApp(rootInActiveWindow?.packageName?.toString(), null)
+    /**
+     * App in the foreground: the package of the window in front ([ForegroundWindow]), with the activity the last window
+     * event gave for it. Windows that hide their content have no root: then the last event decides.
+     */
+    fun foregroundApp(): ForegroundApp {
+        val last = foreground.value
+        val pkg = runCatching {
+            val all = windows
+            ForegroundWindow.pick(
+                all.map { w ->
+                    val type = when (w.type) {
+                        AccessibilityWindowInfo.TYPE_APPLICATION -> ForegroundWindow.Type.APPLICATION
+                        AccessibilityWindowInfo.TYPE_SYSTEM -> ForegroundWindow.Type.SYSTEM
+                        else -> ForegroundWindow.Type.OTHER
+                    }
+                    ForegroundWindow.Win(type, w.isFocused, w.layer)
+                },
+            )?.let { all[it].root?.packageName?.toString() }
+        }.getOrNull()
+        return when {
+            pkg != null && pkg != last.packageName -> ForegroundApp(pkg, null)
+            last.packageName != null -> last
+            else -> ForegroundApp(rootInActiveWindow?.packageName?.toString(), null)
+        }
+    }
 
     /**
      * Suspends until no window/content change happened for [quietMs] (after a short initial pause so the action's

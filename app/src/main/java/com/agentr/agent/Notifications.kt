@@ -58,7 +58,11 @@ object Notifications {
             .setSmallIcon(R.drawable.ic_tile)
             .setContentTitle("¿Permitir «${request.toolTitle}»?")
             .setContentText(request.summary)
-            .setStyle(Notification.BigTextStyle().bigText(request.summary))
+            // Safe mode: the real content goes in the notification too (not a model's summary).
+            .setStyle(Notification.BigTextStyle().bigText(request.safe?.let { s ->
+                listOfNotNull(s.destination.takeIf { it.isNotBlank() }?.let { "Destino: $it" }, s.content.take(600), s.warnings.joinToString("\n").ifBlank { null })
+                    .joinToString("\n\n")
+            } ?: request.summary))
             .setContentIntent(conversationIntent(ctx, conversationId))
             .setAutoCancel(true)
             .setCategory(Notification.CATEGORY_REMINDER)

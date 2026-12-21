@@ -104,14 +104,18 @@ def tool_part(name, title, summary, arguments, result=None):
             "arguments": json.dumps(arguments, ensure_ascii=False), **({"result": result} if result else {})}
 
 
-def result(content, images=(), files=(), status="done", error=False, ms=420):
-    return {"content": content, "status": status, "isError": error, "durationMs": ms, "images": list(images), "files": list(files)}
+def result(content, images=(), files=(), status="done", error=False, ms=420, shown=None):
+    r = {"content": content, "status": status, "isError": error, "durationMs": ms, "images": list(images), "files": list(files)}
+    if shown:
+        r["shown"] = shown
+    return r
 
 
-def create(title="Nueva conversación", messages=(), pinned=False, todo=(), updated=None):
+def create(title="Nueva conversación", messages=(), pinned=False, todo=(), updated=None, safe=False, tainted=False):
     cid = new_id()
     conversations[cid] = {"id": cid, "title": title, "pinned": pinned, "draft": "", "workingDirectory": None,
-                          "todo": list(todo), "messages": list(messages), "updatedAt": updated or now_ms(), "routine": False}
+                          "todo": list(todo), "messages": list(messages), "updatedAt": updated or now_ms(), "routine": False,
+                          "safeMode": safe, "tainted": safe and tainted}
     return cid
 
 
@@ -186,6 +190,11 @@ def seed():
                                         result("Screenshot 1440x3168", images=[shot]))]),
         message("assistant", [text_part("Ahí la tienes.")]),
     ], pinned=True, updated=now_ms() - 3_600_000)
+    create("Segura y limpia", [message("user", [text_part("Hola")])], updated=now_ms() - 7_000_000, safe=True)
+    # The phone sends box values in the agent's text between U+E000 and U+E001 (rendered in yellow, as plain text).
+    create("Segura contaminada", [message("user", [text_part("Lee la web")]),
+                                  message("assistant", [text_part("Tienes un correo de \ue000**ACME** <b>Corp</b>\ue001 sobre obras.")])],
+           updated=now_ms() - 7_100_000, safe=True, tainted=True)
     create("Markdown variado", [
         message("user", [text_part("Enséñame una tabla y código")]),
         message("assistant", [text_part(LONG)]),
@@ -233,7 +242,8 @@ def preview(c):
 def listing():
     items = sorted(conversations.values(), key=lambda c: (not c["pinned"], -c["updatedAt"]))
     return [{"id": c["id"], "title": c["title"], "pinned": c["pinned"], "updatedAt": c["updatedAt"],
-             "running": c["id"] in runs, "preview": preview(c), "routine": c["routine"]} for c in items]
+             "running": c["id"] in runs, "preview": preview(c), "routine": c["routine"],
+             "safeMode": c["safeMode"], "tainted": c["tainted"]} for c in items]
 
 
 def full(cid):
@@ -447,6 +457,24 @@ def script(cid, t, stop):
         stream(cid, "Todo hecho.", stop, delay)
         with lock:
             add_assistant(cid, [text_part("Todo hecho.")])
+        return
+    if "seguro" in t:
+        # Safe mode: a box shown to the user, then an output confirmed with its real content.
+        part = tool_part("show_to_user", "Mostrar al usuario", "Informe", {"box": "box_0123456789abcdef0123"},
+                         result("Shown to the user (120 chars).", shown={"title": "Informe", "text": "**Nepal**: resumen sin enlaces."}))
+        with lock:
+            add_assistant(cid, [part])
+        sms = tool_part("send_sms", "Enviar SMS", "SMS", {"to": "+34600112233", "body": "box:box_0123456789abcdef0123"})
+        with lock:
+            add_assistant(cid, [sms])
+        ok = wait_for_user(cid, stop, "approval", {"tool": "send_sms", "summary": "+34600112233", "safe": True,
+                                                    "arguments": "Destino: +34600112233\n\nbody:\nNepal: resumen sin enlaces."})
+        with lock:
+            sms["result"] = result("Sent." if ok else "The user did not allow this action.", status="done" if ok else "denied")
+            changed(cid)
+        stream(cid, "Hecho.", stop, delay)
+        with lock:
+            add_assistant(cid, [text_part("Hecho.")])
         return
     if "permiso" in t:
         stream(cid, "Necesito mandar un SMS.", stop, delay)

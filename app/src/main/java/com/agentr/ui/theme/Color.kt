@@ -95,3 +95,16 @@ internal fun ColorScheme.toPureBlack(): ColorScheme = copy(
     surfaceContainerHigh = Color(0xFF1A1A1F),
     surfaceContainerHighest = Color(0xFF242429),
 )
+
+/**
+ * Safe mode: everything untrusted ("dirty") is yellow, in every theme, so the user tells it apart at a glance: values
+ * from boxes inside the agent's text, show_to_user cards, the content of confirmations, a tainted conversation's marks.
+ */
+object DirtyColors {
+    /** Background behind untrusted text inside a message (readable in light and dark). */
+    val highlight = Color(0x66FFC83D)
+    /** Card and box background. */
+    val container = Color(0x33FFC83D)
+    /** Border, icons and labels. */
+    val accent = Color(0xFFE0A800)
+}

@@ -20,7 +20,7 @@ class ToolRegistry {
     val all: List<AgentTool> = (
         screenTools() + com.agentr.tools.screen.virtualScreenTools() + appTools() + communicationTools() + fileTools() + systemTools() + shellTools() +
             productivityTools() + notificationTools() + mediaTools() + webTools() + memoryTools() + interactionTools() + com.agentr.tools.skills.skillTools() +
-            conversationTools()
+            conversationTools() + com.agentr.safety.safeTools()
         ).also { tools ->
         val duplicates = tools.groupBy { it.name }.filterValues { it.size > 1 }.keys
         check(duplicates.isEmpty()) { "Duplicate tool names: $duplicates" }
@@ -31,8 +31,10 @@ class ToolRegistry {
 
     fun byName(name: String): AgentTool? = index[name]
 
+    /** The tools sent to the model: the user's choice, then safe mode's (its own tools only when it is on). */
     fun enabled(settings: AppSettings): List<AgentTool> = all.filter {
-        settings.isToolEnabled(it.name) && (settings.memoryEnabled || it.category != ToolCategory.MEMORY)
+        settings.isToolEnabled(it.name) && (settings.memoryEnabled || it.category != ToolCategory.MEMORY) &&
+            com.agentr.safety.SafePolicy.visible(it.name, settings.safeMode) && (it.name != "propose_plan" || settings.safeModePlan)
     }
 
     private companion object {

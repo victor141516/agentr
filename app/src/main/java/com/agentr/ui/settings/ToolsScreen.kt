@@ -87,6 +87,76 @@ internal fun ToolsScreen(onBack: () -> Unit) {
     var confirmYolo by rememberSaveable { mutableStateOf(false) }
 
     SettingsPage(title = "Herramientas", onBack = onBack) {
+        sectionHeader("Modo seguro")
+        item(key = "safe_mode") {
+            SettingsSwitch(
+                icon = Icons.Outlined.VerifiedUser,
+                title = "Modo seguro",
+                summary = (if (settings.safeMode) "Las conversaciones nuevas serán seguras: el agente no lee contenido no fiable (web, mensajes, " +
+                    "archivos ajenos, la pantalla); lo guarda en cajas que procesa un modelo aislado sin herramientas. Más lento y caro."
+                else "Protege contra prompt injection: aísla el contenido no fiable en cajas que el agente no lee") +
+                    "\nSolo afecta a las conversaciones nuevas; cada una conserva para siempre el modo con el que se creó.",
+                checked = settings.safeMode,
+            ) { on -> graph.updateSettings { it.copy(safeMode = on) } }
+        }
+        run {
+            item(key = "safe_plan") {
+                SettingsSwitch(
+                    icon = Icons.Outlined.VerifiedUser,
+                    title = "Aprobar un plan antes de actuar",
+                    summary = "El agente propone qué enviará y a dónde; lo apruebas una vez y no puede salirse de ahí",
+                    checked = settings.safeModePlan,
+                ) { on -> graph.updateSettings { it.copy(safeModePlan = on) } }
+            }
+            item(key = "safe_trusted") {
+                var editing by rememberSaveable { mutableStateOf(false) }
+                SettingsLink(
+                    icon = Icons.Outlined.VerifiedUser,
+                    title = "Destinos de confianza",
+                    summary = settings.safeTrustedDestinations.joinToString(", ").ifBlank { "Ninguno: se confirma todo lo que sale tras leer contenido no fiable" },
+                ) { editing = true }
+                if (editing) ListEditDialog(
+                    "Destinos de confianza",
+                    "Uno por línea: números, correos, dominios (ejemplo.com) o paquetes. No piden confirmación.",
+                    settings.safeTrustedDestinations,
+                    onDone = { editing = false },
+                ) { list -> graph.updateSettings { it.copy(safeTrustedDestinations = list) } }
+            }
+            item(key = "safe_sources") {
+                var editing by rememberSaveable { mutableStateOf(false) }
+                SettingsLink(
+                    icon = Icons.Outlined.VerifiedUser,
+                    title = "Fuentes internas",
+                    summary = settings.safeTrustedSources.joinToString(", ").ifBlank { "Ninguna: todo el contenido leído se aísla" },
+                ) { editing = true }
+                if (editing) ListEditDialog(
+                    "Fuentes internas",
+                    "Una por línea: carpetas (/sdcard/Documents/mio) o dominios cuyo contenido es de confianza y llega al agente sin aislar.",
+                    settings.safeTrustedSources,
+                    onDone = { editing = false },
+                ) { list -> graph.updateSettings { it.copy(safeTrustedSources = list) } }
+            }
+            item(key = "safe_model") {
+                var editing by rememberSaveable { mutableStateOf(false) }
+                SettingsLink(
+                    icon = Icons.Outlined.VerifiedUser,
+                    title = "Modelo del agente aislado",
+                    summary = settings.safeQuarantineModel.ifBlank { "El mismo de la conversación" },
+                ) { editing = true }
+                if (editing) ListEditDialog(
+                    "Modelo del agente aislado",
+                    "Id del modelo (de tu cuenta actual), por ejemplo uno más pequeño y barato. Vacío = el de la conversación.",
+                    listOf(settings.safeQuarantineModel).filter { it.isNotBlank() },
+                    onDone = { editing = false },
+                ) { list -> graph.updateSettings { it.copy(safeQuarantineModel = list.firstOrNull().orEmpty()) } }
+            }
+            item {
+                InfoNote(
+                    "Con el modo seguro, las confirmaciones muestran el destino y el texto real que se enviará, y se piden aunque el modo YOLO " +
+                        "esté activado. Para tocar la pantalla, un modelo aislado elige el elemento y otro lo comprueba viendo solo ese elemento.",
+                )
+            }
+        }
         sectionHeader("Seguridad")
         item(key = "yolo") {
             SettingsSwitch(

@@ -52,6 +52,8 @@ data class ApprovalRequest(
     /** Spanish one-liner from AgentTool.summarize. */
     val summary: String,
     val argumentsJson: String,
+    /** Safe mode's confirmation (real content and provenance); "always allow" is not offered for it. */
+    val safe: com.agentr.safety.SafeRuntime.Confirmation? = null,
 )
 
 /** A question from `ask_user` waiting for the user to pick one of [options]. */
@@ -170,6 +172,7 @@ class AgentManager(private val graph: AppGraph) {
         val message = ChatMessage(UUID.randomUUID().toString(), Role.USER, listOf(Part.Text(text)), System.currentTimeMillis())
         graph.conversations.update(conversationId) { c -> c.copy(messages = c.messages + message) }
         _replyEvents.tryEmit(ReplyEvent.UserMessage(conversationId))
+        graph.safety.newTask(conversationId)
         return true
     }
 
@@ -191,6 +194,8 @@ class AgentManager(private val graph: AppGraph) {
     /** Appends a user message (with optional image attachments) and starts the agent loop. */
     fun send(conversationId: String, text: String, attachments: List<Uri> = emptyList()) {
         if (text.isBlank() && attachments.isEmpty()) return
+        // Safe mode: a new request is a new task (counters, untrusted reads and the approved plan reset).
+        graph.safety.newTask(conversationId)
         launchRun(conversationId) {
             val images = withContext(Dispatchers.IO) {
                 attachments.mapNotNull { uri -> runCatching { MediaFiles.importImage(graph.app, uri) }.getOrNull() }
@@ -234,16 +239,16 @@ class AgentManager(private val graph: AppGraph) {
 
     fun respondApproval(conversationId: String, approved: Boolean, alwaysAllow: Boolean = false) {
         val (toolName, deferred) = approvals[conversationId] ?: return
-        if (approved && alwaysAllow) {
+        if (approved && alwaysAllow && toolName.isNotEmpty()) {
             graph.scope.launch { graph.settings.update { it.copy(alwaysAllowedTools = it.alwaysAllowedTools + toolName) } }
         }
         deferred.complete(approved)
         Notifications.cancelPrompt(graph.app, conversationId)
     }
 
-    /** Allows every action currently waiting for approval (YOLO mode was just switched on). */
+    /** Allows every action currently waiting for approval (YOLO mode was just switched on); never safe mode's. */
     fun approveAllPending() {
-        approvals.keys.toList().forEach { respondApproval(it, approved = true) }
+        approvals.filterValues { it.first.isNotEmpty() }.keys.toList().forEach { respondApproval(it, approved = true) }
     }
 
     /**
@@ -350,7 +355,8 @@ class AgentManager(private val graph: AppGraph) {
         var step = 0
         try {
             while (true) {
-                val settings = graph.settings.current
+                // Safe mode is the conversation's own (fixed at creation), not the current switch.
+                val settings = graph.settings.current.copy(safeMode = graph.conversations.get(id)?.safeMode == true)
                 if (step >= settings.maxSteps) {
                     appendAssistant(id, listOf(Part.Text("He alcanzado el límite de ${settings.maxSteps} pasos para este mensaje. Dime si quieres que continúe.")))
                     break
@@ -416,6 +422,8 @@ class AgentManager(private val graph: AppGraph) {
                         Part.ToolResult(call.id, call.name, screenProblem, isError = true, status = ToolStatus.ERROR)
                     } else executeTool(id, call, settings)
                     com.agentr.voice.VoiceTrace.mark("tool_end", call.name)
+                    // Safe mode: what show_to_user gave the user is also spoken in the conversation mode (never sent to the model).
+                    results.lastOrNull()?.shown?.let { s -> _replyEvents.tryEmit(ReplyEvent.Text(id, "\n\n${s.text}\n\n")) }
                     val msg = ChatMessage(toolMessageId, Role.TOOL, results.toList(), System.currentTimeMillis())
                     graph.conversations.update(id) { c ->
                         if (c.messages.any { it.id == toolMessageId }) c.copy(messages = c.messages.map { if (it.id == toolMessageId) msg else it })
@@ -576,7 +584,28 @@ class AgentManager(private val graph: AppGraph) {
         }
         val summary = runCatching { tool.summarize(args) }.getOrDefault(tool.title)
 
-        if (tool.risk == ToolRisk.SENSITIVE && !settings.yoloMode && settings.confirmSensitive && tool.name !in graph.settings.current.alwaysAllowedTools) {
+        // Safe mode: the runtime substitutes box references, applies its rules and may ask the user (even in YOLO mode).
+        var runArgs = args
+        var safeConfirmed = false
+        if (settings.safeMode) {
+            when (val d = graph.safety.before(id, tool.name, args, settings)) {
+                is com.agentr.safety.SafeRuntime.Decision.Refuse ->
+                    return Part.ToolResult(call.id, call.name, d.reason, isError = true, status = ToolStatus.DENIED)
+                is com.agentr.safety.SafeRuntime.Decision.Run -> runArgs = d.args
+                is com.agentr.safety.SafeRuntime.Decision.Confirm -> {
+                    if (!requestSafeConfirmation(id, call.id, d.confirmation)) {
+                        graph.safety.audit.log(id, "denied", tool.name)
+                        return Part.ToolResult(call.id, call.name, "The user did not allow this action.", status = ToolStatus.DENIED)
+                    }
+                    graph.safety.audit.log(id, "confirmed", tool.name)
+                    if (d.confirmation.taints) graph.safety.taint(id, tool.name)
+                    runArgs = d.args
+                    safeConfirmed = true
+                }
+            }
+        }
+
+        if (!safeConfirmed && tool.risk == ToolRisk.SENSITIVE && !settings.yoloMode && settings.confirmSensitive && tool.name !in graph.settings.current.alwaysAllowedTools) {
             val approved = requestApproval(id, call, tool, summary)
             if (!approved) {
                 return Part.ToolResult(call.id, call.name, "The user did not allow this action.", status = ToolStatus.DENIED)
@@ -586,27 +615,54 @@ class AgentManager(private val graph: AppGraph) {
         updateRun(id) { it.copy(phase = RunPhase.TOOL, status = summary, activeTool = tool.name) }
         val started = SystemClock.uptimeMillis()
         fun elapsed() = SystemClock.uptimeMillis() - started
+        // Safe mode: an error may quote untrusted content, so it goes through the same boxing as a result.
+        fun failed(message: String): Part.ToolResult {
+            val error = com.agentr.tools.ToolOutput.error(message)
+            val out = if (settings.safeMode) graph.safety.after(id, tool.name, args, error, settings) else error
+            return Part.ToolResult(call.id, call.name, out.text, isError = true, status = ToolStatus.ERROR, durationMs = elapsed())
+        }
         return try {
             // Questions wait for the user as long as needed; other tools get a time limit.
             val context = ToolContext(graph.app, graph, id, settings, call.id)
-            val out = if (tool.waitsForUser) tool.run(args, context) else withTimeout(TOOL_TIMEOUT_MS) { tool.run(args, context) }
+            val raw = if (tool.waitsForUser || settings.safeMode) tool.run(runArgs, context) else withTimeout(TOOL_TIMEOUT_MS) { tool.run(runArgs, context) }
+            // Safe mode: untrusted results go into a box; the agent gets the reference.
+            val out = if (settings.safeMode) graph.safety.after(id, tool.name, args, raw, settings) else raw
             Part.ToolResult(
                 call.id, call.name, capOutput(out.text), out.images.map { it.absolutePath }, out.isError,
                 if (out.isError) ToolStatus.ERROR else ToolStatus.DONE, elapsed(),
                 files = out.files.map { it.absolutePath },
+                shown = out.shown,
             )
         } catch (e: TimeoutCancellationException) {
             Part.ToolResult(call.id, call.name, "Timed out after ${TOOL_TIMEOUT_MS / 1000} s.", isError = true, status = ToolStatus.ERROR, durationMs = elapsed())
         } catch (e: CancellationException) {
             throw e
         } catch (e: ToolException) {
-            Part.ToolResult(call.id, call.name, e.message.orEmpty(), isError = true, status = ToolStatus.ERROR, durationMs = elapsed())
+            failed(e.message.orEmpty())
         } catch (e: SecurityException) {
-            Part.ToolResult(call.id, call.name, "Permission denied: ${e.message}. The user can grant it in Agentr › Ajustes › Permisos.", isError = true, status = ToolStatus.ERROR, durationMs = elapsed())
+            failed("Permission denied: ${e.message}. The user can grant it in Agentr › Ajustes › Permisos.")
         } catch (e: Exception) {
-            Part.ToolResult(call.id, call.name, "${e.javaClass.simpleName}: ${e.message}", isError = true, status = ToolStatus.ERROR, durationMs = elapsed())
+            failed("${e.javaClass.simpleName}: ${e.message}")
         } finally {
             updateRun(id) { it.copy(activeTool = null) }
+        }
+    }
+
+    /**
+     * Safe mode's out-of-band confirmation: shows what code built (destination, the real content, where it comes from),
+     * never a model's summary. YOLO mode and "always allow" do not skip it.
+     */
+    suspend fun requestSafeConfirmation(id: String, callId: String, c: com.agentr.safety.SafeRuntime.Confirmation): Boolean {
+        val deferred = CompletableDeferred<Boolean>()
+        approvals[id] = "" to deferred
+        val request = ApprovalRequest(callId, c.title, "Modo seguro · ${c.title}", c.destination.ifBlank { c.title }, "", safe = c)
+        updateRun(id) { it.copy(phase = RunPhase.WAITING_APPROVAL, status = "Esperando tu confirmación", pendingApproval = request) }
+        Notifications.approval(graph, id, request)
+        return try {
+            deferred.await()
+        } finally {
+            approvals.remove(id)
+            updateRun(id) { it.copy(pendingApproval = null) }
         }
     }
 

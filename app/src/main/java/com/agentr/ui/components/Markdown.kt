@@ -90,6 +90,7 @@ private fun rememberInlineStyles(): InlineStyles {
                 style = SpanStyle(color = colors.primary, textDecoration = TextDecoration.Underline),
                 pressedStyle = SpanStyle(color = colors.primary, background = colors.primary.copy(alpha = 0.12f)),
             ),
+            dirty = SpanStyle(background = com.agentr.ui.theme.DirtyColors.highlight),
         )
     }
 }

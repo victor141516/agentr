@@ -308,6 +308,17 @@ def test_approval(b):
     assert b.js("document.getElementById('prompt').classList.contains('hidden')")
 
 
+def test_safe_mode_shown_and_confirmation(b):
+    open_app(b)
+    new_chat_and_send(b, "modo seguro")
+    b.wait("!!document.querySelector('.shown') && document.querySelector('.shown').innerText.includes('Nepal')", what="shown card")
+    b.wait("document.getElementById('prompt').innerText.includes('Modo seguro')", what="safe confirmation")
+    assert "Permitir siempre" not in b.text("#prompt"), "safe confirmations must not offer always-allow"
+    assert "Nepal: resumen" in b.text("#prompt"), "the confirmation shows the real content"
+    b.click_text("#prompt button", "Permitir")
+    idle(b)
+
+
 def test_denial(b):
     open_app(b)
     new_chat_and_send(b, "pide permiso")
@@ -375,6 +386,19 @@ def test_rename_pin_delete(b):
     b.wait("[...document.querySelectorAll('#list .item')].slice(0, 2).some(x => x.innerText.includes('Renombrada'))", what="moved to pinned")
     b.click("#act-delete")
     b.wait("![...document.querySelectorAll('#list .item')].some(x => x.innerText.includes('Renombrada'))", what="deleted")
+
+
+def test_safe_mode_marks(b):
+    open_app(b)
+    item = "[...document.querySelectorAll('#list .item')].find(x => x.innerText.includes('%s'))"
+    b.wait("!!" + (item % "Segura y limpia") + "?.querySelector('.safe:not(.tainted)')", what="shield on the clean one")
+    b.wait("!!" + (item % "Segura contaminada") + "?.querySelector('.safe.tainted')", what="warning on the tainted one")
+    b.wait("!" + (item % "Markdown variado") + "?.querySelector('.safe')", what="nothing on a normal one")
+    open_conv(b, "Segura contaminada")
+    b.wait("document.getElementById('chat-sub').innerText.includes('Contaminada')", what="tainted subtitle")
+    # A box value in the agent's text: yellow, and as plain text (no Markdown or HTML from it).
+    b.wait("document.querySelector('#messages mark.dirty')?.innerText === '**ACME** <b>Corp</b>'", what="dirty value marked as plain text")
+    b.wait("!document.querySelector('#messages mark.dirty b, #messages mark.dirty strong')", what="no markup from the value")
 
 
 def test_draft_saved(b):

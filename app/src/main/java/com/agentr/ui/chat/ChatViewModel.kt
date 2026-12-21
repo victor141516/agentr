@@ -49,12 +49,17 @@ class ChatViewModel(private val graph: AppGraph, val conversationId: String) : V
     val conversation: StateFlow<Conversation?> = graph.conversations.observe(conversationId)
         .stateIn(viewModelScope, SharingStarted.Eagerly, graph.conversations.get(conversationId))
 
+    /** Safe mode: the boxes' values the agent's text points to, shown to the user only (never sent to the model). */
+    private val slots: (String, Boolean) -> String = { text, marked ->
+        com.agentr.safety.SafePolicy.renderSlots(text, marked) { id -> graph.safety.boxes.content(conversationId, id) }
+    }
+
     val items: StateFlow<List<ChatItem>> = conversation
         .map { it?.messages.orEmpty() }
         .distinctUntilChanged()
-        .map(::buildChatItems)
+        .map { buildChatItems(it, slots) }
         .flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.Eagerly, buildChatItems(conversation.value?.messages.orEmpty()))
+        .stateIn(viewModelScope, SharingStarted.Eagerly, buildChatItems(conversation.value?.messages.orEmpty(), slots))
 
     val run: StateFlow<LiveRun?> = graph.agent.runs
         .map { it[conversationId] }

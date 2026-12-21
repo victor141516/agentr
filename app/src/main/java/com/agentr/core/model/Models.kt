@@ -28,6 +28,16 @@ data class Conversation(
     val inputDraft: String = "",
     /** The agent's task list for the current work (todo_write); empty = no list. */
     val todo: List<TodoItem> = emptyList(),
+    /**
+     * Safe mode: the agent itself read untrusted content (accepted by the user). From then on every action of this
+     * conversation is confirmed. Reading into boxes does not taint; only content that reaches the agent does.
+     */
+    val tainted: Boolean = false,
+    /**
+     * Safe mode, fixed when the conversation is created (from the setting then) and never changed: turning the switch
+     * on or off only affects new conversations.
+     */
+    val safeMode: Boolean = false,
 )
 
 @Serializable
@@ -105,6 +115,8 @@ sealed interface Part {
         val durationMs: Long = 0,
         /** Files delivered to the user (copies inside the app's files dir), shown as tappable cards in the chat. */
         val files: List<String> = emptyList(),
+        /** Safe mode: text for the user only (never part of what the model sees). */
+        val shown: com.agentr.safety.ShownBox? = null,
     ) : Part
 
     /**

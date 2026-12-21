@@ -99,7 +99,11 @@ fun LiveRunBlock(
             )
         }
         if (run.draftText.isNotBlank()) {
-            Markdown(run.draftText)
+            // Safe mode: values of the boxes the text points to, for the user's eyes only.
+            val graph = com.agentr.ui.settings.rememberGraph()
+            Markdown(com.agentr.safety.SafePolicy.renderSlots(run.draftText, marked = true) { id ->
+                graph.safety.boxes.content(run.conversationId, id)
+            })
         }
         run.pendingApproval?.let { request ->
             ApprovalCard(request, haptics, onApproval)
@@ -217,22 +221,39 @@ private fun ApprovalCard(request: ApprovalRequest, haptics: Boolean, onApproval:
                 Spacer(Modifier.width(8.dp))
                 Text("¿Permitir esta acción?", style = MaterialTheme.typography.titleMedium)
             }
-            Text(request.toolTitle, style = MaterialTheme.typography.labelLarge)
-            if (request.summary.isNotBlank() && request.summary != request.toolTitle) {
-                Text(request.summary, style = MaterialTheme.typography.bodyMedium)
-            }
-            TextButton(onClick = { showArgs = !showArgs }) {
-                Text(if (showArgs) "Ocultar detalles" else "Ver detalles")
-            }
-            AnimatedVisibility(showArgs) {
-                MonoBox(com.agentr.ui.components.prettyJson(request.argumentsJson))
+            val safe = request.safe
+            if (safe != null) {
+                // Safe mode: what code built from the boxes, never a model's summary.
+                Text(request.toolTitle, style = MaterialTheme.typography.labelLarge)
+                if (safe.destination.isNotBlank()) Text("Destino: ${safe.destination}", style = MaterialTheme.typography.bodyMedium)
+                if (safe.taints) Text(
+                    "Si lo permites, esta conversación quedará contaminada y todas las acciones siguientes del agente te pedirán confirmación.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                safe.warnings.filter { !safe.taints || it != com.agentr.safety.SafeRuntime.TAINT_WARNING }
+                    .forEach { Text("⚠ $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                Text(if (safe.dirtyContent) "Contenido real (en amarillo: no fiable):" else "Contenido real:", style = MaterialTheme.typography.labelMedium)
+                SafeContentBox(safe.content, dirty = safe.dirtyContent)
+                Text("Origen: ${safe.provenance}", style = MaterialTheme.typography.bodySmall)
+            } else {
+                Text(request.toolTitle, style = MaterialTheme.typography.labelLarge)
+                if (request.summary.isNotBlank() && request.summary != request.toolTitle) {
+                    Text(request.summary, style = MaterialTheme.typography.bodyMedium)
+                }
+                TextButton(onClick = { showArgs = !showArgs }) {
+                    Text(if (showArgs) "Ocultar detalles" else "Ver detalles")
+                }
+                AnimatedVisibility(showArgs) {
+                    MonoBox(com.agentr.ui.components.prettyJson(request.argumentsJson))
+                }
             }
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                TextButton(onClick = { respond(approved = true, always = true) }) { Text("Permitir siempre") }
+                if (safe == null) TextButton(onClick = { respond(approved = true, always = true) }) { Text("Permitir siempre") }
                 OutlinedButton(onClick = { respond(approved = false, always = false) }) { Text("Denegar") }
                 Button(onClick = { respond(approved = true, always = false) }) { Text("Permitir") }
             }

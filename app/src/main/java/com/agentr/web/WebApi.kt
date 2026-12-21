@@ -230,6 +230,8 @@ class WebApi(private val context: Context, private val graph: AppGraph) {
                     put("id", c.id)
                     put("title", c.title)
                     put("pinned", c.pinned)
+                    put("safeMode", c.safeMode)
+                    put("tainted", c.tainted && c.safeMode)
                     put("updatedAt", c.updatedAt)
                     put("running", runs.containsKey(c.id))
                     put("preview", preview(c))
@@ -249,11 +251,16 @@ class WebApi(private val context: Context, private val graph: AppGraph) {
         put("title", c.title)
         put("pinned", c.pinned)
         put("draft", c.inputDraft)
+        put("tainted", c.tainted && c.safeMode)
+        put("safeMode", c.safeMode)
         put("workingDirectory", c.workingDirectory)
         putJsonArray("todo") {
             c.todo.forEach { t -> add(buildJsonObject { put("text", t.text); put("status", t.status.name.lowercase()) }) }
         }
-        put("messages", messagesJson(c.messages))
+        put("messages", messagesJson(c.messages) { text ->
+            // Safe mode: the boxes' values for the user's eyes, between the untrusted markers (the page colours them).
+            com.agentr.safety.SafePolicy.renderSlots(text, marked = true, escapeMarkdown = false) { id -> graph.safety.boxes.content(c.id, id) }
+        })
         put("run", graph.agent.runs.value[c.id]?.let(::runJson) ?: JsonNull)
         put("queued", graph.agent.pending.value[c.id])
         val suggestion = graph.suggestions.byConversation.value[c.id]
@@ -261,7 +268,7 @@ class WebApi(private val context: Context, private val graph: AppGraph) {
     }
 
     /** Messages with tool calls paired with their results, ready to show. */
-    private fun messagesJson(messages: List<ChatMessage>): JsonArray {
+    private fun messagesJson(messages: List<ChatMessage>, slots: (String) -> String = { it }): JsonArray {
         val results = messages.flatMap { m -> m.parts.filterIsInstance<Part.ToolResult>() }.associateBy { it.callId }
         return buildJsonArray {
             messages.forEach { m ->
@@ -275,7 +282,9 @@ class WebApi(private val context: Context, private val graph: AppGraph) {
                     putJsonArray("parts") {
                         m.parts.forEach { p ->
                             when (p) {
-                                is Part.Text -> add(buildJsonObject { put("type", "text"); put("text", p.text) })
+                                is Part.Text -> add(buildJsonObject {
+                                    put("type", "text"); put("text", if (m.role == Role.ASSISTANT) slots(p.text) else p.text)
+                                })
                                 is Part.Image -> add(buildJsonObject { put("type", "image"); put("path", p.path) })
                                 is Part.Reasoning -> if (p.summary.isNotBlank()) add(buildJsonObject { put("type", "reasoning"); put("text", p.summary) })
                                 is Part.ToolCall -> add(toolJson(p, results[p.id]))
@@ -306,6 +315,8 @@ class WebApi(private val context: Context, private val graph: AppGraph) {
                 put("durationMs", result.durationMs)
                 putJsonArray("images") { result.images.forEach { add(JsonPrimitive(it)) } }
                 putJsonArray("files") { result.files.forEach { add(JsonPrimitive(it)) } }
+                result.shown?.let { s -> putJsonObject("shown") { put("title", s.title); put("text", s.text) } }
+                if (call.name == "read_box" && !result.isError) put("dirty", true)
             }
         }
     }
@@ -322,7 +333,13 @@ class WebApi(private val context: Context, private val graph: AppGraph) {
             putJsonObject("approval") {
                 put("tool", a.toolTitle)
                 put("summary", a.summary)
-                put("arguments", a.argumentsJson.take(5_000))
+                // Safe mode: the real content and where it comes from, not the arguments (which may hold box ids).
+                put("arguments", a.safe?.let { s ->
+                    listOfNotNull(s.destination.takeIf { it.isNotBlank() }?.let { "Destino: $it" }, s.content, "Origen: ${s.provenance}", s.warnings.joinToString("\n").ifBlank { null })
+                        .joinToString("\n\n")
+                } ?: a.argumentsJson.take(5_000))
+                put("safe", a.safe != null)
+                put("dirty", a.safe?.dirtyContent == true)
             }
         }
         r.pendingQuestion?.let { q ->
