@@ -1,5 +1,7 @@
 package com.agentr.ui.settings
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -171,6 +173,30 @@ internal fun AboutScreen(onBack: () -> Unit) {
                     style = MaterialTheme.typography.bodyMedium,
                     textAlign = TextAlign.Center,
                 )
+            }
+        }
+        item(key = "updates") {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            val updater = (context.applicationContext as com.agentr.AgentrApp).graph.updater
+            val scope = rememberCoroutineScope()
+            val state by updater.state.collectAsStateWithLifecycle()
+            var asked by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+            if (asked) com.agentr.update.UpdateCheckEffect(updater) { msg ->
+                asked = false
+                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+            }
+            SettingsLink(
+                icon = Icons.Outlined.SystemUpdate,
+                title = "Buscar actualizaciones",
+                summary = when (val s = state) {
+                    com.agentr.update.AppUpdater.State.Checking -> "Comprobando…"
+                    is com.agentr.update.AppUpdater.State.Available -> "Disponible la ${s.release.version}"
+                    is com.agentr.update.AppUpdater.State.Downloading -> "Descargando… ${(s.progress * 100).toInt()} %"
+                    else -> "Se comprueba sola al abrir la app (cada 5 minutos como mucho), con las releases de GitHub."
+                },
+            ) {
+                asked = true
+                scope.launch { updater.check(force = true) }
             }
         }
         sectionHeader("Avisos")

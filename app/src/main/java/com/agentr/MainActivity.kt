@@ -37,6 +37,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             AgentrTheme {
                 AppNavigation(launches.requests)
+                com.agentr.update.UpdateHost(graph.updater)
             }
         }
     }

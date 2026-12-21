@@ -42,6 +42,8 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- In-app updates (update/AppUpdater): install the APK of a newer GitHub release, confirmed by the user. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <uses-feature android:name="android.hardware.camera.flash" android:required="false" />
@@ -132,6 +134,11 @@
 
         <receiver
             android:name=".web.WebApprovals$Receiver"
+            android:exported="false" />
+
+        <!-- In-app updates from GitHub releases: the package installer reports here and asks the user to confirm. -->
+        <receiver
+            android:name=".update.AppUpdater$InstallReceiver"
             android:exported="false" />
 
         <!-- Android Auto: Agentr appears as a media app whose single item starts the conversation mode. -->

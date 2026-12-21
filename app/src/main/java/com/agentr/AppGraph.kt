@@ -46,6 +46,7 @@ class AppGraph(val app: Application) {
     val tools by lazy { ToolRegistry() }
     val agent by lazy { AgentManager(this) }
     val suggestions by lazy { com.agentr.agent.ReplySuggestions(this) }
+    val updater by lazy { com.agentr.update.AppUpdater(this) }
 }
 
 val Context.graph: AppGraph get() = (applicationContext as AgentrApp).graph
