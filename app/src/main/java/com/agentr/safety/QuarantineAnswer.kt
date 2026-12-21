@@ -7,10 +7,10 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 
 /**
- * What a quarantine_ask question may answer, and how code checks it. Closed answers (yes/no, one of the agent's
- * choices, a number in range, a subset of the agent's list) carry no data from the content beyond the agent's own
- * vocabulary: they reach the agent with no confirmation. Free answers (a date, a short text) carry data from the
- * content: they are dirty, so asking one is confirmed and taints the conversation.
+ * What a quarantine_ask question may answer, and how code checks it. Every form is closed: yes/no, one of the
+ * agent's choices, a subset of them, a number in range, or a date validated by code. None can carry an instruction to
+ * the agent (a date may be wrong, but it cannot inject), so none taints the conversation. There is deliberately no
+ * free-text form: any free text could be an instruction, and no filter in code can tell data from orders.
  */
 sealed interface QuarantineAnswer {
     /** Whether the answer brings untrusted data to the agent. */
@@ -63,9 +63,9 @@ sealed interface QuarantineAnswer {
         }
     }
 
-    /** A date (and optionally a time): data taken from the content. */
+    /** A date (and optionally a time), validated by code: may be misleading, but cannot carry an instruction. */
     data object Date : QuarantineAnswer {
-        override val dirty = true
+        override val dirty = false
         override fun instructions() = "Answer with only a date as YYYY-MM-DD, or a date and time as YYYY-MM-DDTHH:MM, or unknown."
         override fun check(raw: String): String {
             val r = raw.trim().trim('.', '"', '`')
@@ -73,13 +73,6 @@ sealed interface QuarantineAnswer {
                     java.time.LocalDate.parse(r.take(10)); if (r.length > 10) java.time.LocalTime.parse(r.substring(11))
                 }.isSuccess) r else "unknown"
         }
-    }
-
-    /** A short free text: the content's own words reach the agent. */
-    data class Text(val maxChars: Int) : QuarantineAnswer {
-        override val dirty = true
-        override fun instructions() = "Answer briefly, in at most $maxChars characters."
-        override fun check(raw: String): String = SafePolicy.sanitize(raw.trim()).text.take(maxChars).ifBlank { "unknown" }
     }
 
     companion object {
@@ -100,7 +93,6 @@ sealed interface QuarantineAnswer {
                     (args["max"] as? JsonPrimitive)?.intOrNull ?: 1_000_000,
                 )
                 "date" -> Date
-                "text" -> Text(((args["max_chars"] as? JsonPrimitive)?.intOrNull ?: 200).coerceIn(10, 1_000))
                 else -> if (options.size >= 2) Choice(options) else YesNo
             }
         }

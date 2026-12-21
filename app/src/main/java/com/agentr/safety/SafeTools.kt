@@ -64,18 +64,16 @@ private val quarantineAsk = tool(
     category = ToolCategory.INTERACTION,
     description = "Safe mode: the way to LEARN something from boxes. A separate model with no tools reads them and answers your " +
         "question in a form code checks: 'yesno' (default: true/false/unknown), 'choice' (exactly one of your options, e.g. " +
-        "[\"invoice\",\"meeting\",\"ad\",\"other\"]), 'subset' (any of your options, or none), 'number' (between min and max). These are " +
-        "closed: you get only your own words back, with no confirmation. 'date' (YYYY-MM-DD[THH:MM]) and 'text' (a short free answer) " +
-        "bring the content's own data to you: the user must confirm, and the conversation becomes tainted (every later action is " +
-        "confirmed), so prefer closed questions.",
+        "[\"invoice\",\"meeting\",\"ad\",\"other\"]), 'subset' (any of your options, or none), 'number' (between min and max), " +
+        "'date' (YYYY-MM-DD or YYYY-MM-DDTHH:MM, validated). All are closed: no free text ever reaches you, and nothing needs " +
+        "confirmation. A date comes from untrusted content and may be wrong: double-check important ones with the user.",
     parameters = schema {
         stringArray("boxes", "Box ids to read", required = true)
         string("question", "The question, in your own words", required = true)
-        string("answer", "Answer form (default yesno)", enum = listOf("yesno", "choice", "subset", "number", "date", "text"))
+        string("answer", "Answer form (default yesno)", enum = listOf("yesno", "choice", "subset", "number", "date"))
         stringArray("options", "For choice/subset: the allowed answers, written by you")
         integer("min", "For number: smallest allowed")
         integer("max", "For number: largest allowed")
-        integer("max_chars", "For text: longest answer (default 200)")
     },
     summary = { a -> "¿${a.str("question").orEmpty().ellipsize(70)}?" },
 ) { args ->

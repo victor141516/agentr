@@ -157,12 +157,11 @@ class SafeRuntime(private val graph: AppGraph) {
     }
 
     /**
-     * Whether running [tool] would put untrusted content in front of the agent itself: a dirty read at level 3 (no
-     * boxes), or a quarantine answer that is free data (a date, a free text) rather than a closed choice.
+     * Whether running [tool] would put untrusted content in front of the agent itself: today only a dirty read at
+     * level 3 (no boxes). Quarantine answers are all closed forms; a tool marked to deliver free content would go here.
      */
     fun deliversDirty(tool: String, args: JsonObject, settings: AppSettings): Boolean {
         if (tool == "quarantine_ask") return QuarantineAnswer.from(args).dirty
-        if (tool == "read_box") return true
         val s = SafePolicy.safety(tool)
         return s.returns == SafePolicy.Returns.DIRTY && settings.safeModeLevel >= 3 && !internalSource(tool, args, settings) &&
             !(tool == "wait" && args["until_text"] == null)
