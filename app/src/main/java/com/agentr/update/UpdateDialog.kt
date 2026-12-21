@@ -35,6 +35,19 @@ fun UpdateHost(updater: AppUpdater) {
     val prompt by updater.prompt.collectAsStateWithLifecycle()
     val state by updater.state.collectAsStateWithLifecycle()
     val downloading = state as? AppUpdater.State.Downloading
+    // The downloaded APK goes to the system installer from here, the visible screen.
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val ready by updater.readyApk.collectAsStateWithLifecycle()
+    LaunchedEffect(ready) {
+        val apk = ready ?: return@LaunchedEffect
+        updater.apkHandled()
+        runCatching { context.startActivity(updater.installIntent(apk)) }.onFailure {
+            android.widget.Toast.makeText(context, "No se pudo abrir el instalador: ${it.message}", android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+    (state as? AppUpdater.State.Failed)?.let { f ->
+        LaunchedEffect(f) { android.widget.Toast.makeText(context, f.message, android.widget.Toast.LENGTH_LONG).show() }
+    }
     prompt?.let { release -> UpdateDialog(release, updater) }
     downloading?.let { d ->
         AppAlertDialog(

@@ -42,6 +42,12 @@ class AppUpdater(private val graph: AppGraph) {
         data class Failed(val message: String) : State
     }
 
+    /** A downloaded APK waiting to be handed to the system installer by the foreground screen ([UpdateHost]). */
+    private val _readyApk = MutableStateFlow<File?>(null)
+    val readyApk: StateFlow<File?> = _readyApk.asStateFlow()
+
+    fun apkHandled() { _readyApk.value = null }
+
     private val _state = MutableStateFlow<State>(State.Idle)
     val state: StateFlow<State> = _state.asStateFlow()
 
@@ -134,7 +140,9 @@ class AppUpdater(private val graph: AppGraph) {
         _state.value = State.Downloading(release, 0f)
         try {
             val file = withContext(Dispatchers.IO) { download(release) }
-            withContext(Dispatchers.IO) { commit(file) }
+            // Opened by the visible activity: Android 14+ blocks starting the install screen from the background (a
+            // PackageInstaller session's receiver), which left the update downloaded but never installed.
+            _readyApk.value = file
             _state.value = State.Available(release)
         } catch (e: Exception) {
             Log.w(TAG, "Update failed", e)
@@ -166,7 +174,16 @@ class AppUpdater(private val graph: AppGraph) {
         return file
     }
 
+    /** The system installer for [apk] (it asks to allow Agentr to install apps the first time, then to confirm). */
+    fun installIntent(apk: File): Intent {
+        val uri = androidx.core.content.FileProvider.getUriForFile(graph.app, "${graph.app.packageName}.files", apk)
+        return Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+
     /** A PackageInstaller session; Android shows its own "Update this app?" dialog through [InstallReceiver]. */
+    @Suppress("unused")
     private fun commit(apk: File) {
         val installer = graph.app.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
