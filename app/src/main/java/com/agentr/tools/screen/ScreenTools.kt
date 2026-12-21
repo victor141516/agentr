@@ -53,7 +53,7 @@ private const val COORDINATES_NOTE =
 internal fun isVirtual(args: JsonObject): Boolean = args.str("screen")?.trim()?.lowercase() == "virtual"
 
 /** Controller for the screen named in the call's `screen` argument. */
-private fun ToolContext.controller(args: JsonObject): ScreenController {
+internal fun ToolContext.controller(args: JsonObject): ScreenController {
     if (!isVirtual(args)) return ScreenControl.resolve(context, settings.controlMode)
     val info = com.agentr.device.VirtualScreen.require(conversationId)
     com.agentr.device.VirtualScreen.requireAwake(context)
@@ -63,16 +63,16 @@ private fun ToolContext.controller(args: JsonObject): ScreenController {
 }
 
 /** Waits for the UI to settle after an action and reports the foreground app. */
-private suspend fun ScreenController.finish(message: String): ToolOutput {
+internal suspend fun ScreenController.finish(message: String): ToolOutput {
     awaitIdle()
     return ok("$message\nForeground app: ${foregroundApp().describe()}")
 }
 
 /** Injected input must reach the app, not Agentr's status pill. */
-private suspend fun <T> act(block: suspend () -> T): T = AgentAccessibilityService.withOverlayPassThrough(block)
+internal suspend fun <T> act(block: suspend () -> T): T = AgentAccessibilityService.withOverlayPassThrough(block)
 
 /** On the virtual screen there is no overlay to step around. */
-private suspend fun <T> act(args: JsonObject, block: suspend () -> T): T = if (isVirtual(args)) block() else act(block)
+internal suspend fun <T> act(args: JsonObject, block: suspend () -> T): T = if (isVirtual(args)) block() else act(block)
 
 private fun ToolContext.point(args: JsonObject, x: String, y: String, imageX: String, imageY: String): Point? {
     val virtual = if (isVirtual(args)) com.agentr.device.VirtualScreen.require(conversationId) else null
@@ -175,7 +175,7 @@ private fun targetLabel(args: JsonObject): String {
     return "la pantalla"
 }
 
-private fun SchemaBuilder.screenParam() {
+internal fun SchemaBuilder.screenParam() {
     string("screen", "Which screen: 'main' (the phone's, default) or 'virtual' (the agent's simulated screen from create_virtual_screen).", enum = listOf("main", "virtual"))
 }
 

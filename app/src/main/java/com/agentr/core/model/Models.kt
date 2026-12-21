@@ -105,6 +105,8 @@ sealed interface Part {
         val durationMs: Long = 0,
         /** Files delivered to the user (copies inside the app's files dir), shown as tappable cards in the chat. */
         val files: List<String> = emptyList(),
+        /** Safe mode: text for the user only (never part of what the model sees). */
+        val shown: com.agentr.safety.ShownBox? = null,
     ) : Part
 
     /**

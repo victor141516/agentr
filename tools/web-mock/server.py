@@ -104,8 +104,11 @@ def tool_part(name, title, summary, arguments, result=None):
             "arguments": json.dumps(arguments, ensure_ascii=False), **({"result": result} if result else {})}
 
 
-def result(content, images=(), files=(), status="done", error=False, ms=420):
-    return {"content": content, "status": status, "isError": error, "durationMs": ms, "images": list(images), "files": list(files)}
+def result(content, images=(), files=(), status="done", error=False, ms=420, shown=None):
+    r = {"content": content, "status": status, "isError": error, "durationMs": ms, "images": list(images), "files": list(files)}
+    if shown:
+        r["shown"] = shown
+    return r
 
 
 def create(title="Nueva conversación", messages=(), pinned=False, todo=(), updated=None):
@@ -447,6 +450,24 @@ def script(cid, t, stop):
         stream(cid, "Todo hecho.", stop, delay)
         with lock:
             add_assistant(cid, [text_part("Todo hecho.")])
+        return
+    if "seguro" in t:
+        # Safe mode: a box shown to the user, then an output confirmed with its real content.
+        part = tool_part("show_to_user", "Mostrar al usuario", "Informe", {"box": "box_0123456789abcdef0123"},
+                         result("Shown to the user (120 chars).", shown={"title": "Informe", "text": "**Nepal**: resumen sin enlaces."}))
+        with lock:
+            add_assistant(cid, [part])
+        sms = tool_part("send_sms", "Enviar SMS", "SMS", {"to": "+34600112233", "body": "box:box_0123456789abcdef0123"})
+        with lock:
+            add_assistant(cid, [sms])
+        ok = wait_for_user(cid, stop, "approval", {"tool": "send_sms", "summary": "+34600112233", "safe": True,
+                                                    "arguments": "Destino: +34600112233\n\nbody:\nNepal: resumen sin enlaces."})
+        with lock:
+            sms["result"] = result("Sent." if ok else "The user did not allow this action.", status="done" if ok else "denied")
+            changed(cid)
+        stream(cid, "Hecho.", stop, delay)
+        with lock:
+            add_assistant(cid, [text_part("Hecho.")])
         return
     if "permiso" in t:
         stream(cid, "Necesito mandar un SMS.", stop, delay)

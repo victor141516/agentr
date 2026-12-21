@@ -394,7 +394,7 @@ fun ChatScreen(
                 title = {
                     ChatTitle(
                         title = c.title,
-                        subtitle = when {
+                        subtitle = (if (graph.settings.settings.collectAsStateWithLifecycle().value.safeMode) "🛡 Modo seguro · " else "") + when {
                             // The working directory is what matters most in a project conversation.
                             c.workingDirectory != null -> "📁 " + c.workingDirectory.substringAfterLast('/').ifEmpty { c.workingDirectory }
                             method == null -> "Sin cuenta conectada"
@@ -725,6 +725,7 @@ private fun MessageList(
                 is ChatItem.Text -> Markdown(item.text)
                 is ChatItem.Images -> ImageStrip(item.paths, onOpenImage)
                 is ChatItem.Files -> FileCards(item.paths, onOpenImage)
+                is ChatItem.Shown -> ShownCard(item.box)
                 is ChatItem.Tools -> ToolCallGroup(
                     calls = item.calls,
                     running = running,

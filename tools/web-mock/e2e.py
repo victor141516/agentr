@@ -308,6 +308,17 @@ def test_approval(b):
     assert b.js("document.getElementById('prompt').classList.contains('hidden')")
 
 
+def test_safe_mode_shown_and_confirmation(b):
+    open_app(b)
+    new_chat_and_send(b, "modo seguro")
+    b.wait("!!document.querySelector('.shown') && document.querySelector('.shown').innerText.includes('Nepal')", what="shown card")
+    b.wait("document.getElementById('prompt').innerText.includes('Modo seguro')", what="safe confirmation")
+    assert "Permitir siempre" not in b.text("#prompt"), "safe confirmations must not offer always-allow"
+    assert "Nepal: resumen" in b.text("#prompt"), "the confirmation shows the real content"
+    b.click_text("#prompt button", "Permitir")
+    idle(b)
+
+
 def test_denial(b):
     open_app(b)
     new_chat_and_send(b, "pide permiso")

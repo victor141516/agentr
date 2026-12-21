@@ -62,7 +62,7 @@ object ConversationMode {
      * When the agent calls one, the full-screen assistant overlay gets out of the way and the bubble takes over.
      */
     private val SCREEN_TOOLS = setOf(
-        "read_screen", "find_elements", "take_screenshot", "ocr_screen", "tap", "long_press", "double_tap", "type_text",
+        "read_screen", "screen_act", "find_elements", "take_screenshot", "ocr_screen", "tap", "long_press", "double_tap", "type_text",
         "swipe", "scroll", "press_key", "wait", "get_current_app", "launch_app", "open_url", "start_intent", "open_settings",
         "share_text", "compose_email", "whatsapp_message", "make_call", "show_alarms", "uninstall_app", "ask_user",
     )

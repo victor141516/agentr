@@ -131,6 +131,8 @@ class ConversationRepository(context: Context, private val scope: CoroutineScope
         synchronized(pendingWrites) { pendingWrites.remove(id)?.cancel() }
         scope.launch(Dispatchers.IO) {
             File(dir, "$id.json").delete()
+            // Safe mode's boxes live with the conversation.
+            File(dir.parentFile, "boxes/${id.filter { it.isLetterOrDigit() || it == '-' }}").deleteRecursively()
             removed?.let(::deleteMedia)
         }
     }

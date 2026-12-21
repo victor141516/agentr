@@ -83,6 +83,8 @@ class ScreenElement(
     val password: Boolean,
     val window: Int,
     val node: AccessibilityNodeInfo?,
+    /** Inside a WebView: its texts are written by the web page, not by the app (safe mode treats it as untrusted). */
+    val inWeb: Boolean = false,
 ) {
     val interactive: Boolean get() = clickable || longClickable || editable || checkable || scrollable
     val centerX: Int get() = bounds.centerX()
@@ -185,13 +187,14 @@ internal object ElementExtractor {
         val out = ArrayList<ScreenElement>()
         val screenArea = screen.width().toLong() * screen.height()
         windows.forEachIndexed { index, window ->
-            window.roots.forEach { visit(it, index, screen, screenArea, absorbed = false, out) }
+            window.roots.forEach { visit(it, index, screen, screenArea, absorbed = false, out, inWeb = false) }
         }
         return out
     }
 
-    private fun visit(node: RawNode, window: Int, screen: Rect, screenArea: Long, absorbed: Boolean, out: MutableList<ScreenElement>) {
+    private fun visit(node: RawNode, window: Int, screen: Rect, screenArea: Long, absorbed: Boolean, out: MutableList<ScreenElement>, inWeb: Boolean) {
         if (out.size >= MAX_ELEMENTS || !node.visible) return
+        val web = inWeb || node.className?.contains("WebView") == true
         val clipped = Rect(node.bounds)
         if (!clipped.intersect(screen) || clipped.isEmpty) return
         val text = clean(node.text)
@@ -206,11 +209,11 @@ internal object ElementExtractor {
                 label = collectLabel(node)
                 childrenAbsorbed = label != null
             }
-            out += element(out.size + 1, node, label, description, clipped, window)
+            out += element(out.size + 1, node, label, description, clipped, window, web)
         } else if (!absorbed && (text != null || description != null)) {
-            out += element(out.size + 1, node, text, description, clipped, window)
+            out += element(out.size + 1, node, text, description, clipped, window, web)
         }
-        node.children.forEach { visit(it, window, screen, screenArea, childrenAbsorbed, out) }
+        node.children.forEach { visit(it, window, screen, screenArea, childrenAbsorbed, out, web) }
     }
 
     /** Texts of non-interactive descendants, or null when there are none or too many to make a label. */
@@ -229,7 +232,7 @@ internal object ElementExtractor {
         return label.takeIf { it.length <= MAX_ABSORBED_LENGTH }
     }
 
-    private fun element(id: Int, n: RawNode, label: String?, description: String?, bounds: Rect, window: Int) = ScreenElement(
+    private fun element(id: Int, n: RawNode, label: String?, description: String?, bounds: Rect, window: Int, inWeb: Boolean) = ScreenElement(
         id = id,
         className = n.className?.substringAfterLast('.')?.takeIf { it.isNotBlank() } ?: "View",
         label = label,
@@ -250,6 +253,7 @@ internal object ElementExtractor {
         password = n.password,
         window = window,
         node = n.node,
+        inWeb = inWeb,
     )
 
     private val whitespace = Regex("\\s+")

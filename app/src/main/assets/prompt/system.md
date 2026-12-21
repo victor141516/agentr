@@ -19,6 +19,10 @@
 {{#todo}}
 {{> todo}}
 {{/todo}}
+{{#safeMode}}
+
+{{> safe_mode}}
+{{/safeMode}}
 {{> rules}}
 
 ## Device capabilities right now

@@ -278,9 +278,12 @@ function renderTool(t) {
   // Images and delivered files stay visible under the folded tool card.
   const imgs = r ? r.images.map((p) => `<img class="att" src="${media(p)}">`).join('') : '';
   const files = r ? r.files.map((p) => `<a class="file" href="${media(p)}" target="_blank">${ICON.file} ${esc(p.split('/').pop())}</a>`).join('') : '';
+  // Safe mode: content shown to the user that the agent never read (already sanitized on the phone).
+  const shown = r && r.shown ? `<div class="shown"><div class="shown-title">${esc(r.shown.title)}</div><div class="text">${md(r.shown.text)}</div>
+    <div class="muted small">Generado a partir de contenido no fiable. El agente no lo ha leído; los enlaces se han quitado.</div></div>` : '';
   return `<details class="tool"><summary><span class="name">${esc(t.title)}</span><span class="sum">${esc(t.summary)}</span>${st}</summary>
     <div class="body"><div class="label">Argumentos</div><pre>${esc(args)}</pre>
-    ${r ? `<div class="label">Resultado</div><pre>${esc(r.content)}</pre>` : ''}</div></details>${imgs ? `<div class="tool-media">${imgs}</div>` : ''}${files}`;
+    ${r ? `<div class="label">Resultado</div><pre>${esc(r.content)}</pre>` : ''}</div></details>${imgs ? `<div class="tool-media">${imgs}</div>` : ''}${files}${shown}`;
 }
 
 function renderLive() {
@@ -341,8 +344,8 @@ function renderPrompt(run) {
   const c = state.current;
   if (run && run.approval) {
     const a = run.approval;
-    box.innerHTML = `<div class="q">¿Permitir <b>${esc(a.tool)}</b>? ${esc(a.summary)}</div><pre>${esc(a.arguments)}</pre>
-      <div class="opts"><button class="btn primary" data-a="yes">Permitir</button><button class="btn" data-a="always">Permitir siempre</button><button class="btn danger" data-a="no">Denegar</button></div>`;
+    box.innerHTML = `<div class="q">${a.safe ? 'Modo seguro · ' : ''}¿Permitir <b>${esc(a.tool)}</b>? ${esc(a.summary)}</div><pre>${esc(a.arguments)}</pre>
+      <div class="opts"><button class="btn primary" data-a="yes">Permitir</button>${a.safe ? '' : '<button class="btn" data-a="always">Permitir siempre</button>'}<button class="btn danger" data-a="no">Denegar</button></div>`;
     box.querySelectorAll('button').forEach((b) => b.onclick = () => api(`/api/conversations/${c.id}/approve`, { approved: b.dataset.a !== 'no', always: b.dataset.a === 'always' }));
     box.classList.remove('hidden');
   } else if (run && run.question) {

@@ -306,6 +306,7 @@ class WebApi(private val context: Context, private val graph: AppGraph) {
                 put("durationMs", result.durationMs)
                 putJsonArray("images") { result.images.forEach { add(JsonPrimitive(it)) } }
                 putJsonArray("files") { result.files.forEach { add(JsonPrimitive(it)) } }
+                result.shown?.let { s -> putJsonObject("shown") { put("title", s.title); put("text", s.text) } }
             }
         }
     }
@@ -322,7 +323,12 @@ class WebApi(private val context: Context, private val graph: AppGraph) {
             putJsonObject("approval") {
                 put("tool", a.toolTitle)
                 put("summary", a.summary)
-                put("arguments", a.argumentsJson.take(5_000))
+                // Safe mode: the real content and where it comes from, not the arguments (which may hold box ids).
+                put("arguments", a.safe?.let { s ->
+                    listOfNotNull(s.destination.takeIf { it.isNotBlank() }?.let { "Destino: $it" }, s.content, "Origen: ${s.provenance}", s.warnings.joinToString("\n").ifBlank { null })
+                        .joinToString("\n\n")
+                } ?: a.argumentsJson.take(5_000))
+                put("safe", a.safe != null)
             }
         }
         r.pendingQuestion?.let { q ->

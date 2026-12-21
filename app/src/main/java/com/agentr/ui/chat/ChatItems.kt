@@ -22,6 +22,8 @@ sealed interface ChatItem {
     data class Images(override val key: String, val paths: List<String>) : ChatItem
     /** Files delivered by share_file, shown as tappable cards. */
     data class Files(override val key: String, val paths: List<String>) : ChatItem
+    /** Safe mode: content shown to the user by show_to_user (the model never saw it). */
+    data class Shown(override val key: String, val box: com.agentr.safety.ShownBox) : ChatItem
     data class Tools(override val key: String, val calls: List<ToolCallUi>) : ChatItem
     data class Error(override val key: String, val message: String) : ChatItem
 
@@ -57,6 +59,8 @@ fun buildChatItems(messages: List<ChatMessage>): List<ChatItem> {
             out += ChatItem.Tools("t-${pendingCalls.first().call.id}", pendingCalls.toList())
             val files = pendingCalls.flatMap { it.result?.files.orEmpty() }
             if (files.isNotEmpty()) out += ChatItem.Files("d-${pendingCalls.first().call.id}", files)
+            pendingCalls.mapNotNull { c -> c.result?.shown?.let { c.call.id to it } }
+                .forEach { (id, box) -> out += ChatItem.Shown("s-$id", box) }
             pendingCalls.clear()
         }
     }

@@ -217,22 +217,33 @@ private fun ApprovalCard(request: ApprovalRequest, haptics: Boolean, onApproval:
                 Spacer(Modifier.width(8.dp))
                 Text("¿Permitir esta acción?", style = MaterialTheme.typography.titleMedium)
             }
-            Text(request.toolTitle, style = MaterialTheme.typography.labelLarge)
-            if (request.summary.isNotBlank() && request.summary != request.toolTitle) {
-                Text(request.summary, style = MaterialTheme.typography.bodyMedium)
-            }
-            TextButton(onClick = { showArgs = !showArgs }) {
-                Text(if (showArgs) "Ocultar detalles" else "Ver detalles")
-            }
-            AnimatedVisibility(showArgs) {
-                MonoBox(com.agentr.ui.components.prettyJson(request.argumentsJson))
+            val safe = request.safe
+            if (safe != null) {
+                // Safe mode: what code built from the boxes, never a model's summary.
+                Text(request.toolTitle, style = MaterialTheme.typography.labelLarge)
+                if (safe.destination.isNotBlank()) Text("Destino: ${safe.destination}", style = MaterialTheme.typography.bodyMedium)
+                safe.warnings.forEach { Text("⚠ $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                Text("Contenido real:", style = MaterialTheme.typography.labelMedium)
+                SafeContentBox(safe.content)
+                Text("Origen: ${safe.provenance}", style = MaterialTheme.typography.bodySmall)
+            } else {
+                Text(request.toolTitle, style = MaterialTheme.typography.labelLarge)
+                if (request.summary.isNotBlank() && request.summary != request.toolTitle) {
+                    Text(request.summary, style = MaterialTheme.typography.bodyMedium)
+                }
+                TextButton(onClick = { showArgs = !showArgs }) {
+                    Text(if (showArgs) "Ocultar detalles" else "Ver detalles")
+                }
+                AnimatedVisibility(showArgs) {
+                    MonoBox(com.agentr.ui.components.prettyJson(request.argumentsJson))
+                }
             }
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                TextButton(onClick = { respond(approved = true, always = true) }) { Text("Permitir siempre") }
+                if (safe == null) TextButton(onClick = { respond(approved = true, always = true) }) { Text("Permitir siempre") }
                 OutlinedButton(onClick = { respond(approved = false, always = false) }) { Text("Denegar") }
                 Button(onClick = { respond(approved = true, always = false) }) { Text("Permitir") }
             }

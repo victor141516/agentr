@@ -48,6 +48,8 @@ data class ToolOutput(
     val isError: Boolean = false,
     /** Files delivered to the user as cards in the chat (not sent to the model). */
     val files: List<File> = emptyList(),
+    /** Safe mode: text shown to the user in the chat but never sent to the model (show_to_user). */
+    val shown: com.agentr.safety.ShownBox? = null,
 ) {
     companion object {
         fun error(message: String) = ToolOutput(message, isError = true)

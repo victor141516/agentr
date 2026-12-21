@@ -44,6 +44,8 @@ object SystemPrompt {
             "yolo" to settings.yoloMode,
             "askUser" to tools.any { it.name == AskUserTool.NAME },
             "todo" to tools.any { it.name == com.agentr.tools.interaction.TODO_TOOL },
+            "safeMode" to settings.safeMode,
+            "safePlan" to (settings.safeMode && settings.safeModePlan),
             "capabilities" to capabilities(graph, settings),
             "memoryEnabled" to settings.memoryEnabled,
             "memories" to if (memories.isEmpty()) "(empty)" else memories.joinToString("\n") { "- [${it.id}] ${it.text}" },
