@@ -186,4 +186,10 @@ main.in-settings .settings-view { display: flex; flex-direction: column; height:
 
 /* Safe mode's mark in the list and the chat's subtitle. */
 .safe { color: var(--ok); display: inline-flex; margin-right: 4px; }
-.safe.tainted { color: var(--err); }
+.safe.tainted { color: #f0b400; }
+
+/* Safe mode: everything untrusted is yellow. */
+:root { --dirty: #f0b400; --dirty-bg: rgba(255, 200, 61, .16); --dirty-mark: rgba(255, 200, 61, .38); }
+mark.dirty { background: var(--dirty-mark); color: inherit; border-radius: 3px; padding: 0 2px; }
+.dirty-box { background: var(--dirty-bg) !important; border: 1px solid var(--dirty) !important; }
+.shown.dirty-box .shown-title { color: var(--dirty); }

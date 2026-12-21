@@ -27,7 +27,8 @@ The agent that holds the tools never reads untrusted content (web, messages, not
   - `pick`: an element number, or x,y on screens without elements.
   - `verify`: true or false, seeing only the action and the chosen element's facts.
 - `safety/SafePlan.kt`: the approved plan. It lists the outputs and their destinations, not every step.
-- `safety/SafeTools.kt`: `quarantine_transform`, `quarantine_ask`, `show_to_user`, `list_boxes`, `read_box`, `propose_plan`, `screen_act`.
+- `safety/SafeTools.kt`: `quarantine_transform`, `quarantine_ask`, `quarantine_fill`, `show_to_user`, `list_boxes`, `read_box`, `propose_plan`, `screen_act`.
+- Templates (`quarantine_fill`): the agent writes its message with `{{name}}` gaps and says what goes in each; the quarantined model answers a JSON object, which code reduces (`SafePolicy.slotValues`: only the named slots, strings, one line, 600 chars) into one box per gap. The agent gets the template with `{{box:ID}}` in the gaps and puts it in its reply. The stored message keeps the references; only the user's views put the values in (`SafePolicy.renderSlots`: sanitized, Markdown escaped, between the markers U+E000/U+E001): the chat (`ChatViewModel` → `buildChatItems`), the live draft, the web (`WebApi.messagesJson`) and the conversation mode's voice (unmarked).
 - UI:
   - The switch and its options in `ToolsScreen`.
   - The confirmation shows the destination, the real content and its provenance, with no "always allow" (`LiveRunViews`, notification, web).
@@ -53,6 +54,10 @@ The agent that holds the tools never reads untrusted content (web, messages, not
 | Boxes into memory or other agents | `acceptsBoxes=false` for `remember`, `schedule_task`, `install_skill`, `set_working_directory`, `ask_user`, `todo_write`, `create_conversation`, `send_to_conversation`. |
 | YOLO | Safe confirmations ignore YOLO and "always allow"; `approveAllPending` skips them. |
 
+## Colour
+
+Everything untrusted is **yellow** (`ui/theme/DirtyColors`, web `--dirty`): box values inside the agent's text (`InlineStyles.dirty`, web `mark.dirty`), `show_to_user` cards, confirmation content that comes from boxes (`Confirmation.dirtyContent`), `read_box` results, and a tainted conversation's icon and subtitle.
+
 ## The screen
 
 `tap`, `long_press`, `double_tap`, `type_text` and `find_elements` are hidden in safe mode. `read_screen`, `take_screenshot` and `ocr_screen` are boxed. `screen_act(action)` works like this:
@@ -64,6 +69,8 @@ The agent that holds the tools never reads untrusted content (web, messages, not
 5. The agent only learns what was done and which app is in front. When nothing matches, it gets the kind of screen, one of code's categories (loading, list, search, form…). To type, if no field is there yet, it looks again for about 2 s, since search bars appear after the tap.
 
 `wait` without `until_text` reads nothing and is not boxed.
+
+The picker gets only the candidate elements, which keep the screen's own numbering (`[16]` may be the third candidate), so its answer is validated against those ids, not against a 1..count range. The foreground app ignores the keyboard's window events (`AgentAccessibilityService.isKeyboard`).
 
 Residual risk: a page can label a malicious button with an innocent text. Web elements are therefore always confirmed.
 

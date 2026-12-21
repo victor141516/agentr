@@ -11,7 +11,7 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 
 /** Styles applied to inline Markdown spans. */
-internal data class InlineStyles(val code: SpanStyle, val link: TextLinkStyles)
+internal data class InlineStyles(val code: SpanStyle, val link: TextLinkStyles, val dirty: SpanStyle = SpanStyle())
 
 private const val ESCAPABLE = "\\`*_{}[]()#+-.!|~<>\"'"
 
@@ -26,6 +26,17 @@ internal fun AnnotatedString.Builder.appendInline(text: String, styles: InlineSt
     while (i < text.length) {
         val c = text[i]
         when {
+            // Safe mode: untrusted text between the markers, in the "dirty" colour (its Markdown was escaped already).
+            c == com.agentr.safety.SafePolicy.DIRTY_START -> {
+                val close = text.indexOf(com.agentr.safety.SafePolicy.DIRTY_END, i + 1)
+                flushPlain()
+                val end = if (close < 0) text.length else close
+                withStyle(styles.dirty) { appendInline(text.substring(i + 1, end), styles.copy(link = styles.link)) }
+                i = if (close < 0) text.length else close + 1
+            }
+
+            c == com.agentr.safety.SafePolicy.DIRTY_END -> i++
+
             c == '\\' && i + 1 < text.length && text[i + 1] in ESCAPABLE -> {
                 plain.append(text[i + 1]); i += 2
             }

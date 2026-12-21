@@ -191,7 +191,10 @@ def seed():
         message("assistant", [text_part("Ahí la tienes.")]),
     ], pinned=True, updated=now_ms() - 3_600_000)
     create("Segura y limpia", [message("user", [text_part("Hola")])], updated=now_ms() - 7_000_000, safe=True)
-    create("Segura contaminada", [message("user", [text_part("Lee la web")])], updated=now_ms() - 7_100_000, safe=True, tainted=True)
+    # The phone sends box values in the agent's text between U+E000 and U+E001 (rendered in yellow, as plain text).
+    create("Segura contaminada", [message("user", [text_part("Lee la web")]),
+                                  message("assistant", [text_part("Tienes un correo de \ue000**ACME** <b>Corp</b>\ue001 sobre obras.")])],
+           updated=now_ms() - 7_100_000, safe=True, tainted=True)
     create("Markdown variado", [
         message("user", [text_part("Enséñame una tabla y código")]),
         message("assistant", [text_part(LONG)]),

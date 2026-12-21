@@ -57,7 +57,12 @@ function ago(ts) {
 // Small, safe Markdown: text is escaped first, then a few constructs are turned into tags.
 function md(src) {
   const blocks = [];
-  let s = String(src ?? '').replace(/```[^\n]*\n?([\s\S]*?)(```|$)/g, (_, code) => {
+  // Safe mode: untrusted values between U+E000 and U+E001, shown as they are (no Markdown) in yellow.
+  const dirty = [];
+  let s = String(src ?? '').replace(/\uE000([^\uE001]*)\uE001?/g, (_, v) => {
+    dirty.push('<mark class="dirty" title="Contenido no fiable">' + esc(v) + '</mark>');
+    return '\u0002' + (dirty.length - 1) + '\u0002';
+  }).replace(/```[^\n]*\n?([\s\S]*?)(```|$)/g, (_, code) => {
     blocks.push('<pre><code>' + esc(code.replace(/\n$/, '')) + '</code></pre>');
     return '\u0000' + (blocks.length - 1) + '\u0000';
   });
@@ -102,7 +107,7 @@ function md(src) {
     while (i < lines.length && lines[i].trim() !== '' && !/^\u0000\d+\u0000$/.test(lines[i]) && !/^(#{1,4})\s/.test(lines[i]) && !/^\s*([-*]|\d+\.)\s+/.test(lines[i]) && !/^\s*\|.*\|\s*$/.test(lines[i])) para.push(lines[i++]);
     out.push('<p>' + inline(para.join('<br>')) + '</p>');
   }
-  return out.join('');
+  return out.join('').replace(/\u0002(\d+)\u0002/g, (_, n) => dirty[+n] ?? '');
 }
 
 // ---- Connection gate -------------------------------------------------------------------------------------
@@ -289,11 +294,11 @@ function renderTool(t) {
   const imgs = r ? r.images.map((p) => `<img class="att" src="${media(p)}">`).join('') : '';
   const files = r ? r.files.map((p) => `<a class="file" href="${media(p)}" target="_blank">${ICON.file} ${esc(p.split('/').pop())}</a>`).join('') : '';
   // Safe mode: content shown to the user that the agent never read (already sanitized on the phone).
-  const shown = r && r.shown ? `<div class="shown"><div class="shown-title">${esc(r.shown.title)}</div><div class="text">${md(r.shown.text)}</div>
-    <div class="muted small">Generado a partir de contenido no fiable. El agente no lo ha leído; los enlaces se han quitado.</div></div>` : '';
+  const shown = r && r.shown ? `<div class="shown dirty-box"><div class="shown-title">${ICON.warn} ${esc(r.shown.title)}</div><div class="text">${md(r.shown.text)}</div>
+    <div class="muted small">Contenido no fiable (en amarillo). El agente no lo ha leído; los enlaces se han quitado.</div></div>` : '';
   return `<details class="tool"><summary><span class="name">${esc(t.title)}</span><span class="sum">${esc(t.summary)}</span>${st}</summary>
     <div class="body"><div class="label">Argumentos</div><pre>${esc(args)}</pre>
-    ${r ? `<div class="label">Resultado</div><pre>${esc(r.content)}</pre>` : ''}</div></details>${imgs ? `<div class="tool-media">${imgs}</div>` : ''}${files}${shown}`;
+    ${r ? `<div class="label">Resultado</div><pre${r.dirty ? ' class="dirty-box"' : ''}>${esc(r.content)}</pre>` : ''}</div></details>${imgs ? `<div class="tool-media">${imgs}</div>` : ''}${files}${shown}`;
 }
 
 function renderLive() {
@@ -354,7 +359,7 @@ function renderPrompt(run) {
   const c = state.current;
   if (run && run.approval) {
     const a = run.approval;
-    box.innerHTML = `<div class="q">${a.safe ? 'Modo seguro · ' : ''}¿Permitir <b>${esc(a.tool)}</b>? ${esc(a.summary)}</div><pre>${esc(a.arguments)}</pre>
+    box.innerHTML = `<div class="q">${a.safe ? 'Modo seguro · ' : ''}¿Permitir <b>${esc(a.tool)}</b>? ${esc(a.summary)}</div>${a.dirty ? '<div class="muted small">En amarillo: contenido no fiable.</div>' : ''}<pre${a.dirty ? ' class="dirty-box"' : ''}>${esc(a.arguments)}</pre>
       <div class="opts"><button class="btn primary" data-a="yes">Permitir</button>${a.safe ? '' : '<button class="btn" data-a="always">Permitir siempre</button>'}<button class="btn danger" data-a="no">Denegar</button></div>`;
     box.querySelectorAll('button').forEach((b) => b.onclick = () => api(`/api/conversations/${c.id}/approve`, { approved: b.dataset.a !== 'no', always: b.dataset.a === 'always' }));
     box.classList.remove('hidden');

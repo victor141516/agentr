@@ -396,6 +396,9 @@ def test_safe_mode_marks(b):
     b.wait("!" + (item % "Markdown variado") + "?.querySelector('.safe')", what="nothing on a normal one")
     open_conv(b, "Segura contaminada")
     b.wait("document.getElementById('chat-sub').innerText.includes('Contaminada')", what="tainted subtitle")
+    # A box value in the agent's text: yellow, and as plain text (no Markdown or HTML from it).
+    b.wait("document.querySelector('#messages mark.dirty')?.innerText === '**ACME** <b>Corp</b>'", what="dirty value marked as plain text")
+    b.wait("!document.querySelector('#messages mark.dirty b, #messages mark.dirty strong')", what="no markup from the value")
 
 
 def test_draft_saved(b):

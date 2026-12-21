@@ -94,7 +94,7 @@ object SafePolicy {
         "rename_conversation" to clean(Kind.ACTION), "delete_conversation" to clean(Kind.ACTION),
         "create_conversation" to noBoxes(clean(Kind.ACTION)), "send_to_conversation" to noBoxes(clean(Kind.ACTION)),
         // Safe mode's own tools.
-        "quarantine_transform" to clean(), "quarantine_ask" to clean(), "show_to_user" to clean(Kind.ACTION),
+        "quarantine_transform" to clean(), "quarantine_ask" to clean(), "quarantine_fill" to clean(), "show_to_user" to clean(Kind.ACTION),
         "screen_act" to clean(Kind.ACTION), "propose_plan" to noBoxes(clean()),
         "list_boxes" to clean(),
         // The one way for the agent itself to read a box: confirmed by the user, and it taints the conversation.
@@ -106,7 +106,7 @@ object SafePolicy {
     fun safety(tool: String): Safety = CATALOG[tool] ?: UNDECLARED
 
     /** Tools that only exist in safe mode. */
-    val SAFE_ONLY = setOf("quarantine_transform", "quarantine_ask", "show_to_user", "screen_act", "propose_plan", "list_boxes", "read_box")
+    val SAFE_ONLY = setOf("quarantine_transform", "quarantine_ask", "quarantine_fill", "show_to_user", "screen_act", "propose_plan", "list_boxes", "read_box")
 
     /** Whether a tool is offered to the model: in safe mode, raw screen tools are replaced by screen_act. */
     fun visible(tool: String, safeMode: Boolean): Boolean =
@@ -135,6 +135,72 @@ object SafePolicy {
     /** Whether a raw JSON value text mentions a box at all (any form, even malformed: counts as a reference). */
     fun mentionsBox(text: String): Boolean = BOX_ID.containsMatchIn(text)
 
+    // ---- Slots (quarantine_fill) -------------------------------------------------------------------------------
+
+    private val SLOT_NAME = Regex("""^[A-Za-z][A-Za-z0-9_]{0,39}$""")
+    private val TEMPLATE_SLOT = Regex("""\{\{([A-Za-z][A-Za-z0-9_]{0,39})\}\}""")
+    const val MAX_SLOT_CHARS = 600
+
+    fun validSlotName(name: String) = SLOT_NAME.matches(name)
+
+    /** Slot names used in a template as {{name}} (box references are not slots). */
+    fun templateSlots(template: String): List<String> = TEMPLATE_SLOT.findAll(template).map { it.groupValues[1] }.distinct().toList()
+
+    /** [template] with each {{name}} replaced by the inline reference of its box. */
+    fun fillTemplate(template: String, boxes: Map<String, String>): String =
+        TEMPLATE_SLOT.replace(template) { m -> boxes[m.groupValues[1]]?.let { "{{box:$it}}" } ?: m.value }
+
+    /**
+     * The filler's answer, a JSON object slot → text, reduced by code: only the expected [names], strings only,
+     * single line and capped. A malformed answer leaves every slot empty.
+     */
+    fun slotValues(raw: String, names: List<String>): Map<String, String> {
+        val body = raw.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+        val start = body.indexOf('{')
+        val end = body.lastIndexOf('}')
+        if (start < 0 || end <= start) return emptyMap()
+        val obj = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(body.substring(start, end + 1)) as? kotlinx.serialization.json.JsonObject }
+            .getOrNull() ?: return emptyMap()
+        return names.associateWith { n ->
+            val v = obj[n] as? kotlinx.serialization.json.JsonPrimitive
+            if (v == null || !v.isString) "" else v.content.replace(Regex("""\s+"""), " ").trim().take(MAX_SLOT_CHARS)
+        }
+    }
+
+    /** Markers around a box's content inlined for the user's eyes (rendered in the "untrusted" colour). */
+    const val DIRTY_START = '\uE000'
+    const val DIRTY_END = '\uE001'
+
+    /** [text] wrapped in the untrusted markers (for display). */
+    fun markDirty(text: String): String = "$DIRTY_START${text.filter { it != DIRTY_START && it != DIRTY_END }}$DIRTY_END"
+
+    /** [text] without the markers (notifications, copies). */
+    fun unmark(text: String): String = text.filter { it != DIRTY_START && it != DIRTY_END }
+
+    /**
+     * The agent's reply as the user sees it: each {{box:ID}} (or a whole "box:ID" reply) replaced by the box's
+     * sanitized content, on one line, between [DIRTY_START] and [DIRTY_END] when [marked]. Unknown boxes are shown
+     * as such. The model never gets this text: the stored message keeps the references.
+     */
+    fun renderSlots(text: String, marked: Boolean, escapeMarkdown: Boolean = marked, content: (String) -> String?): String {
+        if (!mentionsBox(text)) return text
+        fun value(id: String): String {
+            val v = content(id)?.let { sanitize(it).text.replace(Regex("""\s+"""), " ").trim() }
+            val shown = when {
+                v == null -> "(caja desconocida)"
+                v.isEmpty() -> "(sin dato)"
+                // Meant for short values (quarantine_fill); a whole box is for show_to_user.
+                v.length > 2_000 -> v.take(2_000) + "…"
+                else -> v
+            }.filter { it != DIRTY_START && it != DIRTY_END }.replace('|', '¦')
+            // Untrusted text must not turn into Markdown (emphasis, links, code) around it.
+            val safe = if (escapeMarkdown) shown.replace(Regex("""([\\`*_\[\]<>~#])"""), "\\\\$1") else shown
+            return if (marked) "$DIRTY_START$safe$DIRTY_END" else safe
+        }
+        WHOLE_REF.find(text.trim())?.let { return value(it.groupValues[1]) }
+        return INLINE_REF.replace(text) { m -> value(m.groupValues[1]) }
+    }
+
     // ---- Quarantined answers -----------------------------------------------------------------------------------
 
     /** P5: a yes/no answer is exactly true, false or unknown; anything else becomes unknown. */
@@ -145,9 +211,10 @@ object SafePolicy {
     }
 
     /** The element picker answers an element number or "none"; anything else is "none" (null). */
-    fun pickedElement(raw: String, count: Int): Int? {
-        val m = Regex("""^\s*(\d{1,5})\s*$""").find(raw.trim().trim('.', '"', '`')) ?: return null
-        return m.groupValues[1].toInt().takeIf { it in 1..count }
+    fun pickedElement(raw: String, ids: Set<Int>): Int? {
+        // "12", "[12]", "12." are fine; anything with more text is not.
+        val m = Regex("""^\s*\[?\s*(\d{1,5})\s*]?\s*$""").find(raw.trim().trim('.', '"', '`', '*')) ?: return null
+        return m.groupValues[1].toInt().takeIf { it in ids }
     }
 
     /** Coordinates "x,y" from the picker when the screen has no elements; null when malformed or outside. */

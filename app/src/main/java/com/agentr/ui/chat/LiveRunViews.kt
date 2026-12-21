@@ -99,7 +99,11 @@ fun LiveRunBlock(
             )
         }
         if (run.draftText.isNotBlank()) {
-            Markdown(run.draftText)
+            // Safe mode: values of the boxes the text points to, for the user's eyes only.
+            val graph = com.agentr.ui.settings.rememberGraph()
+            Markdown(com.agentr.safety.SafePolicy.renderSlots(run.draftText, marked = true) { id ->
+                graph.safety.boxes.content(run.conversationId, id)
+            })
         }
         run.pendingApproval?.let { request ->
             ApprovalCard(request, haptics, onApproval)
@@ -229,8 +233,8 @@ private fun ApprovalCard(request: ApprovalRequest, haptics: Boolean, onApproval:
                 )
                 safe.warnings.filter { !safe.taints || it != com.agentr.safety.SafeRuntime.TAINT_WARNING }
                     .forEach { Text("⚠ $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-                Text("Contenido real:", style = MaterialTheme.typography.labelMedium)
-                SafeContentBox(safe.content)
+                Text(if (safe.dirtyContent) "Contenido real (en amarillo: no fiable):" else "Contenido real:", style = MaterialTheme.typography.labelMedium)
+                SafeContentBox(safe.content, dirty = safe.dirtyContent)
                 Text("Origen: ${safe.provenance}", style = MaterialTheme.typography.bodySmall)
             } else {
                 Text(request.toolTitle, style = MaterialTheme.typography.labelLarge)

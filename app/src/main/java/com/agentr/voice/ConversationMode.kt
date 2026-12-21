@@ -275,7 +275,10 @@ object ConversationMode {
                 started = true
                 VoiceTrace.mark("tts_request", "streaming")
             }
-            ReadAloud.say(key, piece)
+            // Safe mode: the user hears the boxes' values where the text points to them (the model never gets them).
+            ReadAloud.say(key, com.agentr.safety.SafePolicy.renderSlots(piece, marked = false) { id ->
+                graph.safety.boxes.content(conversationId, id)
+            })
         }
 
         kotlinx.coroutines.coroutineScope {

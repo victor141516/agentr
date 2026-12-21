@@ -408,6 +408,8 @@ fun ChatScreen(
                         },
                         onRename = { dialog = ChatDialog.Rename },
                         onOpenModels = { modelSheet = true },
+                        // Tainted: the untrusted colour.
+                        subtitleColor = if (c.safeMode && c.tainted) com.agentr.ui.theme.DirtyColors.accent else null,
                     )
                 },
                 navigationIcon = {
@@ -622,7 +624,13 @@ fun ChatScreen(
 }
 
 @Composable
-private fun ChatTitle(title: String, subtitle: String, onRename: () -> Unit, onOpenModels: () -> Unit) {
+private fun ChatTitle(
+    title: String,
+    subtitle: String,
+    onRename: () -> Unit,
+    onOpenModels: () -> Unit,
+    subtitleColor: androidx.compose.ui.graphics.Color? = null,
+) {
     Column {
         Text(
             text = title,
@@ -635,7 +643,7 @@ private fun ChatTitle(title: String, subtitle: String, onRename: () -> Unit, onO
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = subtitleColor ?: MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.clickable(onClickLabel = "Cambiar modelo", role = Role.Button, onClick = onOpenModels),

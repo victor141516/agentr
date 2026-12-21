@@ -63,6 +63,8 @@ class AgentAccessibilityService : AccessibilityService() {
     private fun onWindowStateChanged(event: AccessibilityEvent, pkg: String, own: Boolean) {
         val windowType = windows.firstOrNull { it.id == event.windowId }?.type
         if (windowType == AccessibilityWindowInfo.TYPE_INPUT_METHOD || windowType == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) return
+        // The keyboard's window is often gone from `windows` by the time the event arrives: never take it for the app.
+        if (isKeyboard(pkg)) return
         val activity = event.className?.toString()?.takeIf { isActivity(pkg, it) }
         // Agentr only becomes the foreground app through one of its activities, never through the pill's window.
         if (own && activity == null) return
@@ -73,6 +75,11 @@ class AgentAccessibilityService : AccessibilityService() {
             else -> current
         }
     }
+
+    private fun isKeyboard(pkg: String): Boolean = runCatching {
+        android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.DEFAULT_INPUT_METHOD)
+            ?.substringBefore('/') == pkg
+    }.getOrDefault(false)
 
     private fun isActivity(pkg: String, cls: String): Boolean = activityCache.getOrPut(ComponentName(pkg, cls)) {
         runCatching { packageManager.getActivityInfo(ComponentName(pkg, cls), 0) }.isSuccess

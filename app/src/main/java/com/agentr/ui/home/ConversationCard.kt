@@ -102,7 +102,7 @@ fun ConversationCard(
                         Icon(
                             if (conversation.tainted) Icons.Rounded.GppMaybe else Icons.Rounded.VerifiedUser,
                             contentDescription = if (conversation.tainted) "Modo seguro, contaminada" else "Modo seguro, limpia",
-                            tint = if (conversation.tainted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                            tint = if (conversation.tainted) com.agentr.ui.theme.DirtyColors.accent else MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(Modifier.width(4.dp))

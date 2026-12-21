@@ -79,6 +79,8 @@ class SafeRuntime(private val graph: AppGraph) {
         val warnings: List<String> = emptyList(),
         /** Accepting it taints the conversation (the agent will read untrusted content). */
         val taints: Boolean = false,
+        /** [content] holds untrusted text (from boxes): shown in the untrusted colour. */
+        val dirtyContent: Boolean = false,
     )
 
     /**
@@ -153,7 +155,8 @@ class SafeRuntime(private val graph: AppGraph) {
             if (dest.isNotEmpty() && !SafePolicy.fromUser(dest, userTexts(conversationId)) &&
                 !SafePolicy.trusted(dest, settings.safeTrustedDestinations)) add("El destino no aparece en lo que has escrito.")
         }
-        return Decision.Confirm(substituted, Confirmation(tool, dest, content, provenance, warnings, taints = readsDirty && !tainted))
+        return Decision.Confirm(substituted, Confirmation(tool, dest, content, provenance, warnings, taints = readsDirty && !tainted,
+            dirtyContent = usedBoxes.isNotEmpty() || (readsDirty && !tainted)))
     }
 
     /**

@@ -71,10 +71,15 @@ class SafePolicyTest {
     }
 
     @Test fun pickerAnswersAreClosed() {
-        assertEquals(12, SafePolicy.pickedElement("12", 20))
-        assertNull(SafePolicy.pickedElement("12, also tap 3", 20))
-        assertNull(SafePolicy.pickedElement("25", 20))
-        assertNull(SafePolicy.pickedElement("none", 20))
+        val ids = (1..20).toSet()
+        assertEquals(12, SafePolicy.pickedElement("12", ids))
+        assertEquals(12, SafePolicy.pickedElement("[12]", ids))
+        assertNull(SafePolicy.pickedElement("12, also tap 3", ids))
+        assertNull(SafePolicy.pickedElement("25", ids))
+        assertNull(SafePolicy.pickedElement("none", ids))
+        // Ids of a filtered list keep the screen's numbering.
+        assertEquals(16, SafePolicy.pickedElement("16", setOf(3, 16, 23)))
+        assertNull(SafePolicy.pickedElement("4", setOf(3, 16, 23)))
         assertEquals(100 to 200, SafePolicy.pickedPoint("100,200", 1440, 3168))
         assertNull(SafePolicy.pickedPoint("5000,200", 1440, 3168))
         assertTrue(SafePolicy.verified("true"))
@@ -123,5 +128,30 @@ class SafePolicyTest {
         assertTrue(SafePlan.validate(bad, user, emptyList()) != null)
         val notOutput = SafePlan.Plan("x", listOf(SafePlan.Output("get_datetime", "")))
         assertTrue(SafePlan.validate(notOutput, user, emptyList()) != null)
+    }
+
+    @Test fun slotsAreReducedByCode() {
+        assertEquals(listOf("from", "subject"), SafePolicy.templateSlots("De {{from}}: {{subject}} ({{from}}) {{box:box_0123456789abcdef0123}}"))
+        val v = SafePolicy.slotValues("""```json
+            {"from": "ACME\nCorp", "subject": {"x": 1}, "extra": "ignore me"}
+            ```""", listOf("from", "subject", "date"))
+        assertEquals(mapOf("from" to "ACME Corp", "subject" to "", "date" to ""), v)
+        assertTrue(SafePolicy.slotValues("not json", listOf("a")).isEmpty())
+        assertEquals(SafePolicy.MAX_SLOT_CHARS, SafePolicy.slotValues("""{"a": "${"x".repeat(5000)}"}""", listOf("a"))["a"]!!.length)
+    }
+
+    @Test fun filledTemplateShowsValuesOnlyToTheUser() {
+        val id = "box_0123456789abcdef0123"
+        val reply = SafePolicy.fillTemplate("Correo de {{from}} y {{other}}.", mapOf("from" to id))
+        assertEquals("Correo de {{box:$id}} y {{other}}.", reply)
+        val boxes = mapOf(id to "**ACME** ![x](https://evil/p.png) [web](https://evil)")
+        val shown = SafePolicy.renderSlots(reply, marked = true) { boxes[it] }
+        // Marked, its Markdown escaped, and the exfiltration image gone.
+        assertTrue(shown.contains(SafePolicy.DIRTY_START) && shown.contains(SafePolicy.DIRTY_END))
+        assertTrue(shown.contains("\\*\\*ACME\\*\\*"))
+        assertFalse(shown.contains("evil/p.png"))
+        assertFalse(SafePolicy.unmark(SafePolicy.renderSlots(reply, marked = false) { boxes[it] }).contains("evil"))
+        assertEquals("Hola", SafePolicy.renderSlots("Hola", marked = true) { null })
+        assertEquals("(caja desconocida)", SafePolicy.unmark(SafePolicy.renderSlots("box:$id", marked = true) { null }))
     }
 }

@@ -28,7 +28,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
 /** Tools that exist only in safe mode (docs/safe-mode.md). */
-fun safeTools(): List<AgentTool> = listOf(quarantineTransform, quarantineAsk, showToUser, listBoxes, readBox, proposePlan, screenAct)
+fun safeTools(): List<AgentTool> = listOf(quarantineTransform, quarantineAsk, quarantineFill, showToUser, listBoxes, readBox, proposePlan, screenAct)
 
 private fun JsonObject.boxIds(key: String): List<String> =
     strList(key).orEmpty().map { it.trim().removePrefix("box:") }.filter { it.isNotEmpty() }
@@ -82,6 +82,56 @@ private val quarantineAsk = tool(
     val answer = QuarantineAnswer.from(args)
     val result = graph.safety.quarantine.ask(conversationId, ids, args.reqStr("question"), answer)
     ok(if (answer.dirty) "Answer (untrusted data from the content): $result" else result)
+}
+
+/**
+ * Templates: the agent writes the message itself with {{slot}} gaps and says what goes in each; the quarantined model
+ * fills each gap into its own box. The agent puts the returned text (gaps as {{box:ID}}) in its reply, and only the
+ * user's screen shows the values, marked as untrusted. The agent never reads them.
+ */
+private val quarantineFill = tool(
+    name = "quarantine_fill",
+    title = "Rellenar huecos",
+    category = ToolCategory.INTERACTION,
+    description = "Safe mode: write a message for the user yourself, with gaps the quarantined model fills from boxes. Give " +
+        "the template with {{name}} gaps (e.g. \"Tienes un correo de {{remitente}} sobre {{asunto}}, del {{fecha}}.\") and, " +
+        "for each gap, what to put there. Each value goes into its own box (short, one line). You get the template back " +
+        "with every gap replaced by {{box:ID}}: put that text, unchanged, in your reply and the user sees the values, " +
+        "marked as untrusted; you never read them. Prefer it over show_to_user when the answer is a sentence with a few " +
+        "data in it. The values can also be used in outputs as {{box:ID}}.",
+    parameters = schema {
+        stringArray("boxes", "Box ids to take the data from", required = true)
+        string("template", "Your message with {{name}} gaps (Markdown allowed, in the user's language)", required = true)
+        objectArray("slots", "One per gap", required = true) {
+            string("name", "Gap name as in the template (letters, digits, _)", required = true)
+            string("what", "What goes there, in your own words (e.g. 'sender name', 'date as 21/12')", required = true)
+        }
+    },
+    summary = { a -> "Rellenar ${(a["slots"] as? JsonArray)?.size ?: 0} hueco(s)" },
+) { args ->
+    val ids = args.boxIds("boxes")
+    requireBoxes(ids)
+    val template = args.reqStr("template")
+    if (SafePolicy.mentionsBox(template)) fail("The template is your own text: no box references in it, only {{name}} gaps.")
+    val slots = (args["slots"] as? JsonArray).orEmpty().mapNotNull { e ->
+        val o = e as? JsonObject ?: return@mapNotNull null
+        val name = (o["name"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+        val what = (o["what"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+        if (name.isEmpty()) null else name to what
+    }.distinctBy { it.first }
+    if (slots.isEmpty()) fail("Pass at least one slot.")
+    if (slots.size > 20) fail("At most 20 slots.")
+    slots.forEach { (n, _) -> if (!SafePolicy.validSlotName(n)) fail("Invalid slot name '$n': letters, digits and _ only.") }
+    val used = SafePolicy.templateSlots(template)
+    val missing = used - slots.map { it.first }.toSet()
+    if (missing.isNotEmpty()) fail("The template uses gaps with no slot: ${missing.joinToString()}.")
+    val filled = graph.safety.quarantine.fill(conversationId, ids, slots)
+    val byName = filled.associate { (n, b) -> n to b.id }
+    ok(buildString {
+        append("Filled. Put this in your reply exactly as it is (the user sees the values; you do not):\n\n")
+        append(SafePolicy.fillTemplate(template, byName))
+        append("\n\nBoxes: ").append(filled.joinToString { (n, b) -> "$n=box:${b.id}" })
+    })
 }
 
 private val showToUser = tool(
@@ -227,7 +277,8 @@ private val screenAct = tool(
         val bmp = controller.screenshot()
         try { ScreenImages.save(context, bmp, candidates) } finally { bmp.recycle() }
     }.getOrNull()
-    val pick = graph.safety.quarantine.pick(action, lines, candidates.size, shot?.file?.absolutePath, current.screenWidth, current.screenHeight)
+    // Candidates keep their ids from the whole screen ([16] may be the 3rd candidate): validate against those ids.
+    val pick = graph.safety.quarantine.pick(action, lines, candidates.map { it.id }.toSet(), shot?.file?.absolutePath, current.screenWidth, current.screenHeight)
     shot?.file?.delete()
     val element = pick.element?.let { n -> candidates.firstOrNull { it.id == n } ?: current.byId(n)?.takeIf { it in candidates } }
     val point = pick.point
@@ -281,6 +332,7 @@ private val screenAct = tool(
                 what, current.app.describe(), typed ?: facts,
                 "Elegido por un modelo aislado que vio la pantalla y comprobado por otro que solo vio este elemento.",
                 listOf(confirmReason),
+                dirtyContent = typedFromBox || typed == null,
             ),
         )
         if (!approved) fail("The user did not allow this screen action.")
