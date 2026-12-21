@@ -34,9 +34,7 @@ class ToolRegistry {
     /** The tools sent to the model: the user's choice, then safe mode's (its own tools only when it is on). */
     fun enabled(settings: AppSettings): List<AgentTool> = all.filter {
         settings.isToolEnabled(it.name) && (settings.memoryEnabled || it.category != ToolCategory.MEMORY) &&
-            if (settings.safeMode) com.agentr.safety.SafePolicy.visible(it.name, settings.safeModeLevel) &&
-                (it.name != "propose_plan" || settings.safeModePlan)
-            else it.name !in com.agentr.safety.SafePolicy.SAFE_ONLY
+            com.agentr.safety.SafePolicy.visible(it.name, settings.safeMode) && (it.name != "propose_plan" || settings.safeModePlan)
     }
 
     private companion object {

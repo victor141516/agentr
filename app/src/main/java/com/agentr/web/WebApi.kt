@@ -230,6 +230,8 @@ class WebApi(private val context: Context, private val graph: AppGraph) {
                     put("id", c.id)
                     put("title", c.title)
                     put("pinned", c.pinned)
+                    put("safeMode", c.safeMode)
+                    put("tainted", c.tainted && c.safeMode)
                     put("updatedAt", c.updatedAt)
                     put("running", runs.containsKey(c.id))
                     put("preview", preview(c))
@@ -249,8 +251,8 @@ class WebApi(private val context: Context, private val graph: AppGraph) {
         put("title", c.title)
         put("pinned", c.pinned)
         put("draft", c.inputDraft)
-        put("tainted", c.tainted && graph.settings.current.safeMode)
-        put("safeMode", graph.settings.current.safeMode)
+        put("tainted", c.tainted && c.safeMode)
+        put("safeMode", c.safeMode)
         put("workingDirectory", c.workingDirectory)
         putJsonArray("todo") {
             c.todo.forEach { t -> add(buildJsonObject { put("text", t.text); put("status", t.status.name.lowercase()) }) }

@@ -24,6 +24,8 @@ import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.GppMaybe
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -91,6 +93,16 @@ fun ConversationCard(
                             Icons.Rounded.PushPin,
                             contentDescription = "Fijada",
                             tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    // Safe mode: shield = safe and clean; warning = tainted (every action is confirmed); none = not safe.
+                    if (conversation.safeMode) {
+                        Icon(
+                            if (conversation.tainted) Icons.Rounded.GppMaybe else Icons.Rounded.VerifiedUser,
+                            contentDescription = if (conversation.tainted) "Modo seguro, contaminada" else "Modo seguro, limpia",
+                            tint = if (conversation.tainted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(Modifier.width(4.dp))

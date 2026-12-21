@@ -183,3 +183,7 @@ main.in-settings .settings-view { display: flex; flex-direction: column; height:
   #toggle-side { display: inline-grid; }
   .head-actions .btn { padding: 3px 6px; }
 }
+
+/* Safe mode's mark in the list and the chat's subtitle. */
+.safe { color: var(--ok); display: inline-flex; margin-right: 4px; }
+.safe.tainted { color: var(--err); }

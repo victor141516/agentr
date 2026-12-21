@@ -88,8 +88,8 @@ class SafeRuntime(private val graph: AppGraph) {
      */
     fun before(conversationId: String, tool: String, args: JsonObject, settings: AppSettings): Decision {
         val safety = SafePolicy.safety(tool)
-        if (!SafePolicy.visible(tool, settings.safeModeLevel)) {
-            return Decision.Refuse("Tool '$tool' is not available in safe mode (level ${settings.safeModeLevel}).")
+        if (!SafePolicy.visible(tool, true)) {
+            return Decision.Refuse("Tool '$tool' is not available in safe mode: use screen_act for the screen.")
         }
         val raw = args.toString()
         val referenced = SafePolicy.BOX_ID.findAll(raw).map { it.value }.toSet()
@@ -118,7 +118,7 @@ class SafeRuntime(private val graph: AppGraph) {
         }
         // Substitute box references by their content.
         val usedBoxes = referenced.toList()
-        val substituted = if (usedBoxes.isEmpty()) args else substitute(conversationId, args, sanitize = safety.kind == SafePolicy.Kind.OUTPUT,
+        val substituted = if (usedBoxes.isEmpty() || tool == "read_box") args else substitute(conversationId, args, sanitize = safety.kind == SafePolicy.Kind.OUTPUT,
             keepLinks = trustedDestination(safety, args, settings))
 
         // DLP on anything that leaves, always: secrets are blocked, not confirmed.
@@ -142,7 +142,7 @@ class SafeRuntime(private val graph: AppGraph) {
             else -> null
         } ?: return Decision.Run(substituted)
 
-        val content = if (readsDirty && !tainted) "El resultado de esta herramienta llegará al agente sin aislar.\n\n${summaryOfCall(tool, args)}"
+        val content = if (readsDirty && !tainted) readBoxPreview(conversationId, args)
         else contentFor(conversationId, args, usedBoxes, substituted)
         val provenance = if (usedBoxes.isEmpty()) "Escrito por el agente." else usedBoxes.joinToString("\n") { id ->
             val b = boxes.get(conversationId, id)!!
@@ -157,18 +157,23 @@ class SafeRuntime(private val graph: AppGraph) {
     }
 
     /**
-     * Whether running [tool] would put untrusted content in front of the agent itself: today only a dirty read at
-     * level 3 (no boxes). Quarantine answers are all closed forms; a tool marked to deliver free content would go here.
+     * Whether running [tool] would put untrusted content in front of the agent itself: read_box. Quarantine answers
+     * are all closed forms; a tool marked to deliver free content would go here.
      */
     fun deliversDirty(tool: String, args: JsonObject, settings: AppSettings): Boolean {
         if (tool == "quarantine_ask") return QuarantineAnswer.from(args).dirty
-        val s = SafePolicy.safety(tool)
-        return s.returns == SafePolicy.Returns.DIRTY && settings.safeModeLevel >= 3 && !internalSource(tool, args, settings) &&
-            !(tool == "wait" && args["until_text"] == null)
+        // read_box hands a box's content to the agent itself.
+        return tool == "read_box"
     }
 
-    private fun summaryOfCall(tool: String, args: JsonObject): String =
-        "$tool(" + args.entries.joinToString(", ") { (k, v) -> "$k=${(v as? JsonPrimitive)?.content ?: v}".take(200) } + ")"
+    /** What the user sees before allowing read_box: where the box comes from and the content the agent will read. */
+    private fun readBoxPreview(conversationId: String, args: JsonObject): String {
+        val id = (args["box"] as? JsonPrimitive)?.content?.removePrefix("box:").orEmpty()
+        val box = boxes.get(conversationId, id) ?: return "Caja desconocida."
+        val text = boxes.content(conversationId, id).orEmpty()
+        return "El agente leerá esta caja tal cual (${box.type} de ${box.origin}, ${box.size} caracteres):\n\n" +
+            text.take(4_000) + if (text.length > 4_000) "\n\n… (${text.length - 4_000} caracteres más)" else ""
+    }
 
     // ---- Taint of the conversation (persisted) -----------------------------------------------------------------
 
@@ -229,7 +234,7 @@ class SafeRuntime(private val graph: AppGraph) {
 
     /**
      * P: automatic interception. A tool that returns untrusted content has its result boxed; the agent gets only the
-     * reference and metadata. Internal sources (configured) and level 3 pass through.
+     * reference and metadata. Internal sources (configured) pass through.
      */
     fun after(conversationId: String, tool: String, args: JsonObject, out: ToolOutput, settings: AppSettings): ToolOutput {
         val safety = SafePolicy.safety(tool)
@@ -238,8 +243,6 @@ class SafeRuntime(private val graph: AppGraph) {
         // Waiting a fixed time reads nothing.
         if (tool == "wait" && args["until_text"] == null) return out
         task(conversationId).dirtyRead = true
-        // Level 3: the content reaches the agent (the read was confirmed and tainted the conversation in before()).
-        if (settings.safeModeLevel >= 3) return out
         val box = boxes.put(
             conversationId, typeOf(tool), originOf(tool, args), out.text,
             images = out.images.map(File::getAbsolutePath),
@@ -248,7 +251,8 @@ class SafeRuntime(private val graph: AppGraph) {
         return ToolOutput(
             "The result went into a box (untrusted content; you cannot read it): ${box.describe()}.\n" +
                 "To use it: quarantine_transform (make a text from it), quarantine_ask (a yes/no question), " +
-                "show_to_user (the user reads it), or pass \"box:${box.id}\" as a text argument of a tool.",
+                "show_to_user (the user reads it), or pass \"box:${box.id}\" as a text argument of a tool. " +
+                "Only if none of that can work: read_box (needs the user's permission and taints the conversation).",
             files = out.files,
         )
     }
@@ -279,7 +283,7 @@ class SafeRuntime(private val graph: AppGraph) {
 
     companion object {
         const val MAX_QUARANTINE = 40
-        const val TAINT_WARNING = "Esta herramienta devuelve contenido no fiable directamente al agente. Si lo permites, la conversación " +
+        const val TAINT_WARNING = "El agente quiere leer él mismo el contenido no fiable de una caja. Si lo permites, la conversación " +
             "quedará contaminada y desde ese momento todas las acciones del agente te pedirán confirmación."
     }
 }

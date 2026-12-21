@@ -11,6 +11,8 @@ const ICON = {
   file: '<svg class="ic" viewBox="0 0 24 24"><path d="M6 2h9l5 5v15H6z"/></svg>',
   clock: '<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7v5l3 2" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
   warn: '<svg class="ic" viewBox="0 0 24 24"><path d="M12 2l10 19H2z"/></svg>',
+  // Safe mode: a shield = safe and clean; the warning (in red) = tainted.
+  shield: '<svg class="ic" viewBox="0 0 24 24"><path d="M12 2l8 3v6c0 5-3.4 9.4-8 11-4.6-1.6-8-6-8-11V5z"/></svg>',
 };
 const state = {
   list: [],
@@ -23,6 +25,13 @@ const state = {
 };
 
 // ---- Helpers ----------------------------------------------------------------------------------------------
+
+/** Safe mode's mark of a conversation: shield (clean), red warning (tainted) or nothing (not safe). */
+function safeIcon(c) {
+  if (!c.safeMode) return '';
+  return c.tainted ? `<span class="safe tainted" title="Modo seguro, contaminada">${ICON.warn}</span>`
+    : `<span class="safe" title="Modo seguro, limpia">${ICON.shield}</span>`;
+}
 
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -198,7 +207,7 @@ function renderList() {
   const items = state.list.filter((c) => !q || c.title.toLowerCase().includes(q) || c.preview.toLowerCase().includes(q));
   const pinned = items.filter((c) => c.pinned), rest = items.filter((c) => !c.pinned);
   const row = (c) => `<div class="item ${state.current && state.current.id === c.id ? 'active' : ''}" data-id="${esc(c.id)}">
-      <div class="t">${c.running ? '<i class="spin"></i>' : ''}${c.pinned ? ICON.pin : ''}<span>${esc(c.title)}</span><span class="muted small" style="margin-left:auto">${ago(c.updatedAt)}</span></div>
+      <div class="t">${c.running ? '<i class="spin"></i>' : ''}${c.pinned ? ICON.pin : ''}${safeIcon(c)}<span>${esc(c.title)}</span><span class="muted small" style="margin-left:auto">${ago(c.updatedAt)}</span></div>
       <div class="p">${esc(c.preview)}</div></div>`;
   let html = '';
   if (pinned.length && rest.length) html += '<div class="section">Fijadas</div>';
@@ -241,8 +250,8 @@ function renderChat(scroll) {
   const c = state.current;
   const stick = scroll || nearBottom();
   $('chat-title').textContent = c.title;
-  const safe = c.safeMode ? (c.tainted ? '\u26a0 Contaminada: todo se confirma \u00b7 ' : '\ud83d\udee1 Modo seguro \u00b7 ') : '';
-  $('chat-sub').innerHTML = esc(safe) + (c.workingDirectory ? ICON.folder + ' ' + esc(c.workingDirectory) : '');
+  const safe = c.safeMode ? safeIcon(c) + (c.tainted ? 'Contaminada: todo se confirma' : 'Modo seguro') + (c.workingDirectory ? ' \u00b7 ' : '') : '';
+  $('chat-sub').innerHTML = safe + (c.workingDirectory ? ICON.folder + ' ' + esc(c.workingDirectory) : '');
   ['act-pin', 'act-rename', 'act-delete'].forEach((x) => $(x).classList.remove('hidden'));
   $('act-pin').textContent = c.pinned ? 'Desfijar' : 'Fijar';
   $('composer').classList.remove('hidden');

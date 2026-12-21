@@ -24,6 +24,8 @@ import java.util.UUID
  * All state lives in memory; writes are debounced per conversation.
  */
 class ConversationRepository(context: Context, private val scope: CoroutineScope) {
+    /** Where new conversations take their safe mode from (set by AppGraph: the settings' switch). */
+    var safeModeDefault: () -> Boolean = { false }
     private val dir = File(context.filesDir, "conversations").apply { mkdirs() }
     private val state = MutableStateFlow(load())
     private val pendingWrites = HashMap<String, Job>()
@@ -42,9 +44,10 @@ class ConversationRepository(context: Context, private val scope: CoroutineScope
 
     fun observe(id: String): Flow<Conversation?> = state.map { list -> list.firstOrNull { it.id == id } }.distinctUntilChanged()
 
-    fun create(title: String = "Nueva conversación", routineId: String? = null): Conversation {
+    /** [safeMode]: the setting at creation time; it stays with the conversation for good. */
+    fun create(title: String = "Nueva conversación", routineId: String? = null, safeMode: Boolean = safeModeDefault()): Conversation {
         val now = System.currentTimeMillis()
-        val c = Conversation(UUID.randomUUID().toString(), title, now, now, routineId = routineId)
+        val c = Conversation(UUID.randomUUID().toString(), title, now, now, routineId = routineId, safeMode = safeMode)
         state.update { sorted(it + c) }
         persist(c.id)
         return c

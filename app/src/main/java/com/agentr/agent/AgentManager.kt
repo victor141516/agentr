@@ -355,7 +355,8 @@ class AgentManager(private val graph: AppGraph) {
         var step = 0
         try {
             while (true) {
-                val settings = graph.settings.current
+                // Safe mode is the conversation's own (fixed at creation), not the current switch.
+                val settings = graph.settings.current.copy(safeMode = graph.conversations.get(id)?.safeMode == true)
                 if (step >= settings.maxSteps) {
                     appendAssistant(id, listOf(Part.Text("He alcanzado el límite de ${settings.maxSteps} pasos para este mensaje. Dime si quieres que continúe.")))
                     break

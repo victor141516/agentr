@@ -111,7 +111,6 @@ data class AppSettings(
      */
     val safeMode: Boolean = false,
     /** 0 actions only, 1 + yes/no questions, 2 boxes + quarantine (default), 3 open with confirmations. */
-    val safeModeLevel: Int = 2,
     /** Safe mode: the agent proposes a plan (outputs and destinations) that the user approves before it acts. */
     val safeModePlan: Boolean = false,
     /** Safe mode: destinations that never ask (phone numbers, e-mail addresses, domains, packages). */

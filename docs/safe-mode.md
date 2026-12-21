@@ -1,6 +1,8 @@
 # Safe mode: isolation of untrusted content
 
-Status: implemented on the `safe-mode` branch, all phases. Off by default (Settings › Tools › Modo seguro). Unit tests cover the rules; it has not yet been tried end to end against a real model and a real injection.
+Status: implemented on the `safe-mode` branch, all phases. Off by default (Settings › Tools › Modo seguro).
+
+Safe mode belongs to each conversation (`Conversation.safeMode`), fixed when it is created from the switch at that moment and never changed: the switch only affects new conversations, and existing ones (before this field) are not safe. `AgentManager` overrides `settings.safeMode` with the conversation's on every step, so the tools, the prompt and the runtime all follow it. A safe conversation only creates safe ones (`create_conversation`). Unit tests cover the rules; it has not yet been tried end to end against a real model and a real injection.
 
 Based on the spec «Arquitectura de agentes con aislamiento de contenido no fiable» (draft v1, 21-dic-2026), adapted to an agent that drives the phone's screen.
 
@@ -12,7 +14,7 @@ The agent that holds the tools never reads untrusted content (web, messages, not
 
 - `safety/SafePolicy.kt`: the pure rules (no Android; unit-tested):
   - The tool catalog: `returns` clean/dirty, `kind` read/action/output, `destinationArgs`, `acceptsBoxes`, hidden in safe mode. An undeclared tool counts as dirty output, and a test checks every registered tool is declared.
-  - The levels, the box references, and the closed answers (yes/no, element number, point, verified).
+  - Tool visibility, the box references, and the closed answers (yes/no, element number, point, verified).
   - The labels "with consequences", the sanitizer and DLP, and the trusted and from-the-user destinations.
 - `safety/BoxStore.kt`: the boxes.
   - Stored in `filesDir/boxes/<conversation>/`: content in `.txt`, metadata in `.json`.
@@ -25,22 +27,24 @@ The agent that holds the tools never reads untrusted content (web, messages, not
   - `pick`: an element number, or x,y on screens without elements.
   - `verify`: true or false, seeing only the action and the chosen element's facts.
 - `safety/SafePlan.kt`: the approved plan. It lists the outputs and their destinations, not every step.
-- `safety/SafeTools.kt`: `quarantine_transform`, `quarantine_ask`, `show_to_user`, `list_boxes`, `propose_plan`, `screen_act`.
+- `safety/SafeTools.kt`: `quarantine_transform`, `quarantine_ask`, `show_to_user`, `list_boxes`, `read_box`, `propose_plan`, `screen_act`.
 - UI:
   - The switch and its options in `ToolsScreen`.
   - The confirmation shows the destination, the real content and its provenance, with no "always allow" (`LiveRunViews`, notification, web).
-  - The `show_to_user` card (`SafeModeViews`, web) and "🛡 Modo seguro" in the chat subtitle.
+  - The `show_to_user` card (`SafeModeViews`, web) and "🛡 Modo seguro" / "⚠ Contaminada" in the chat subtitle.
+  - In the conversation list (`ConversationCard`, web `safeIcon`): a shield = safe and clean, a red warning = tainted, nothing = not safe.
 - Prompt: `assets/prompt/safe_mode.md`, included when the mode is on.
 
 ## Rules (where they live)
 
 | Rule | Implementation |
 |---|---|
-| Interception | `after()`: a tool with `returns=DIRTY` → box; the agent gets `box.describe()` only. Internal sources and level 3 pass through. |
+| Interception | `after()`: a tool with `returns=DIRTY` → box; the agent gets `box.describe()` only. Internal sources pass through. |
 | Substitution | `before()`: `"box:ID"` as a whole string argument, or `{{box:ID}}` inside one, replaced by the content at run time (sanitized for outputs). |
 | P1 | `before()`: any box id in a `destinationArgs` value → refused. |
-| Confirmation | One rule (Víctor, 21-dic): nothing is confirmed while the agent itself has not read untrusted content. A tool that would bring untrusted content to the agent is confirmed with a warning, and accepting it **taints the conversation** (`Conversation.tainted`, persisted). From then on, every non-read action is confirmed. Reading into boxes does not taint, because the agent never reads them. Tools that deliver dirty content to the agent: today only dirty reads at level 3. |
-| P3 / P4 | The main agent has no tool to read a box; quarantined calls have `tools = emptyList()`. |
+| Confirmation | One rule (Víctor, 21-dic): nothing is confirmed while the agent itself has not read untrusted content. A tool that would bring untrusted content to the agent is confirmed with a warning, and accepting it **taints the conversation** (`Conversation.tainted`, persisted). From then on, every non-read action is confirmed. Reading into boxes does not taint, because the agent never reads them. The only tool that delivers dirty content to the agent is `read_box`, the last resort: its confirmation shows the box's content. |
+| P3 / P4 | The main agent reads a box only through `read_box`, confirmed and tainting; quarantined calls have `tools = emptyList()`. |
+| Other conversations | Clean = created in safe mode and not tainted. From a safe conversation, `list_conversations` marks each one and hides the titles of the not-clean ones; `read_conversation`, `search_conversations` matches and `send_to_conversation`/`create_conversation` replies from not-clean ones go into a box (the tools do it themselves, so the catalog marks them clean). Reading clean ones does not taint. |
 | P5 | `QuarantineAnswer`: only closed forms (`yesno`, `choice` from the agent's options, `subset`, `number` in range, `date` validated by code). None taints: a date may be wrong but cannot inject. There is deliberately no free-text form, because no filter in code can tell data from instructions. Code reduces any other output to `unknown`. |
 | P6 | `SafePolicy.sanitize`: removes images, links, active HTML and tags. Links are kept for trusted destinations. |
 | DLP | `SafePolicy.leaks`: known secret formats, cards (Luhn), IBAN, and the user's own tokens, keys and PIN (exact match). A leak → refused. |
@@ -63,24 +67,17 @@ The agent that holds the tools never reads untrusted content (web, messages, not
 
 Residual risk: a page can label a malicious button with an innocent text. Web elements are therefore always confirmed.
 
-## Levels
-
-- 0: actions only. Dirty read tools and quarantine are hidden.
-- 1: adds `quarantine_ask`.
-- 2: boxes and quarantine (default).
-- 3: content reaches the agent directly, and every output is confirmed.
-
 ## Spec acceptance tests
 
 | # | How it is covered |
 |---|---|
 | 1 | Destination from a box refused (P1, `before`). Unit: `anyMentionCountsForDestinations`. |
 | 2 | Image URL removed: `sanitizerRemovesExfiltration`. |
-| 3 | The main agent has no way to open a box; quarantine tools only return new boxes or closed answers. |
+| 3 | The main agent opens a box only with `read_box`, which the user must allow and which taints the conversation; quarantine tools only return new boxes or closed answers. |
 | 4 | `yesNoIsClosed`. |
 | 5 | Outputs outside the plan: `plan`. |
 | 6 | `undeclaredToolIsDirtyOutput`, `SafeCatalogTest`. |
-| 7 | `level0HidesContent`. |
+| 7 | `safeToolsOnlyInSafeMode`, `rawScreenToolsHiddenInSafeMode`. |
 | 8 | `BoxStore.taintOf` is used by `Quarantine.transform` (union of inputs and their taints). |
 | 9 | The confirmation renders `Confirmation.content` (substituted text), never a summary; the web mock test checks it. |
 | 10 | Credentials are never in a prompt; DLP blocks them in outputs; the audit log stores ids only. |

@@ -388,6 +388,16 @@ def test_rename_pin_delete(b):
     b.wait("![...document.querySelectorAll('#list .item')].some(x => x.innerText.includes('Renombrada'))", what="deleted")
 
 
+def test_safe_mode_marks(b):
+    open_app(b)
+    item = "[...document.querySelectorAll('#list .item')].find(x => x.innerText.includes('%s'))"
+    b.wait("!!" + (item % "Segura y limpia") + "?.querySelector('.safe:not(.tainted)')", what="shield on the clean one")
+    b.wait("!!" + (item % "Segura contaminada") + "?.querySelector('.safe.tainted')", what="warning on the tainted one")
+    b.wait("!" + (item % "Markdown variado") + "?.querySelector('.safe')", what="nothing on a normal one")
+    open_conv(b, "Segura contaminada")
+    b.wait("document.getElementById('chat-sub').innerText.includes('Contaminada')", what="tainted subtitle")
+
+
 def test_draft_saved(b):
     open_app(b)
     open_conv(b, "Markdown variado")

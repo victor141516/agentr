@@ -395,7 +395,7 @@ fun ChatScreen(
                     ChatTitle(
                         title = c.title,
                         subtitle = (when {
-                            !graph.settings.settings.collectAsStateWithLifecycle().value.safeMode -> ""
+                            !c.safeMode -> ""
                             // Tainted: the agent read untrusted content, so every action is confirmed.
                             c.tainted -> "⚠ Contaminada: todo se confirma · "
                             else -> "🛡 Modo seguro · "

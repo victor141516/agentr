@@ -31,22 +31,18 @@ class SafePolicyTest {
             .forEach { (name, s) -> assertTrue("$name needs destination args", s.destinationArgs.isNotEmpty()) }
     }
 
-    // Acceptance 7: with level 0 no tool that returns content to the agent is visible.
-    @Test fun level0HidesContent() {
-        SafePolicy.CATALOG.filter { it.value.returns == SafePolicy.Returns.DIRTY && it.value.kind == SafePolicy.Kind.READ }
-            .keys.forEach { assertFalse("$it visible at level 0", SafePolicy.visible(it, 0)) }
-        assertFalse(SafePolicy.visible("quarantine_transform", 0))
-        assertTrue(SafePolicy.visible("send_sms", 0))
-    }
-
-    @Test fun level1HasYesNoButNoTransform() {
-        assertTrue(SafePolicy.visible("quarantine_ask", 1))
-        assertFalse(SafePolicy.visible("quarantine_transform", 1))
+    @Test fun safeToolsOnlyInSafeMode() {
+        SafePolicy.SAFE_ONLY.forEach {
+            assertFalse("$it visible without safe mode", SafePolicy.visible(it, false))
+            assertTrue("$it hidden in safe mode", SafePolicy.visible(it, true))
+        }
+        assertTrue(SafePolicy.visible("read_box", true))
+        assertTrue(SafePolicy.visible("tap", false))
     }
 
     @Test fun rawScreenToolsHiddenInSafeMode() {
-        listOf("tap", "type_text", "find_elements").forEach { assertFalse(SafePolicy.visible(it, 2)) }
-        assertTrue(SafePolicy.visible("screen_act", 2))
+        listOf("tap", "type_text", "find_elements").forEach { assertFalse(SafePolicy.visible(it, true)) }
+        assertTrue(SafePolicy.visible("screen_act", true))
     }
 
     // Box references.

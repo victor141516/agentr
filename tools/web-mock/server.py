@@ -111,10 +111,11 @@ def result(content, images=(), files=(), status="done", error=False, ms=420, sho
     return r
 
 
-def create(title="Nueva conversación", messages=(), pinned=False, todo=(), updated=None):
+def create(title="Nueva conversación", messages=(), pinned=False, todo=(), updated=None, safe=False, tainted=False):
     cid = new_id()
     conversations[cid] = {"id": cid, "title": title, "pinned": pinned, "draft": "", "workingDirectory": None,
-                          "todo": list(todo), "messages": list(messages), "updatedAt": updated or now_ms(), "routine": False}
+                          "todo": list(todo), "messages": list(messages), "updatedAt": updated or now_ms(), "routine": False,
+                          "safeMode": safe, "tainted": safe and tainted}
     return cid
 
 
@@ -189,6 +190,8 @@ def seed():
                                         result("Screenshot 1440x3168", images=[shot]))]),
         message("assistant", [text_part("Ahí la tienes.")]),
     ], pinned=True, updated=now_ms() - 3_600_000)
+    create("Segura y limpia", [message("user", [text_part("Hola")])], updated=now_ms() - 7_000_000, safe=True)
+    create("Segura contaminada", [message("user", [text_part("Lee la web")])], updated=now_ms() - 7_100_000, safe=True, tainted=True)
     create("Markdown variado", [
         message("user", [text_part("Enséñame una tabla y código")]),
         message("assistant", [text_part(LONG)]),
@@ -236,7 +239,8 @@ def preview(c):
 def listing():
     items = sorted(conversations.values(), key=lambda c: (not c["pinned"], -c["updatedAt"]))
     return [{"id": c["id"], "title": c["title"], "pinned": c["pinned"], "updatedAt": c["updatedAt"],
-             "running": c["id"] in runs, "preview": preview(c), "routine": c["routine"]} for c in items]
+             "running": c["id"] in runs, "preview": preview(c), "routine": c["routine"],
+             "safeMode": c["safeMode"], "tainted": c["tainted"]} for c in items]
 
 
 def full(cid):

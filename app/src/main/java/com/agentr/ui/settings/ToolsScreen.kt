@@ -92,31 +92,14 @@ internal fun ToolsScreen(onBack: () -> Unit) {
             SettingsSwitch(
                 icon = Icons.Outlined.VerifiedUser,
                 title = "Modo seguro",
-                summary = if (settings.safeMode) "Activado: el agente no lee contenido no fiable (web, mensajes, archivos ajenos, la pantalla); " +
-                    "lo procesa un modelo aislado sin herramientas y todo lo que sale se revisa y se confirma. Más lento y caro."
-                else "Protege contra prompt injection: aísla el contenido no fiable y confirma lo que sale del móvil",
+                summary = (if (settings.safeMode) "Las conversaciones nuevas serán seguras: el agente no lee contenido no fiable (web, mensajes, " +
+                    "archivos ajenos, la pantalla); lo guarda en cajas que procesa un modelo aislado sin herramientas. Más lento y caro."
+                else "Protege contra prompt injection: aísla el contenido no fiable en cajas que el agente no lee") +
+                    "\nSolo afecta a las conversaciones nuevas; cada una conserva para siempre el modo con el que se creó.",
                 checked = settings.safeMode,
             ) { on -> graph.updateSettings { it.copy(safeMode = on) } }
         }
-        if (settings.safeMode) {
-            item(key = "safe_level") {
-                val levels = listOf(
-                    0 to "0 · Solo acciones: ninguna herramienta devuelve contenido",
-                    1 to "1 · Acciones y preguntas de sí o no sobre el contenido",
-                    2 to "2 · Cajas y modelo aislado (recomendado)",
-                    3 to "3 · Abierto: el contenido llega al agente; toda salida se confirma",
-                )
-                Column {
-                    levels.forEach { (level, label) ->
-                        SettingsRadio(
-                            title = label,
-                            summary = null,
-                            selected = settings.safeModeLevel == level,
-                            icon = Icons.Outlined.VerifiedUser,
-                        ) { graph.updateSettings { it.copy(safeModeLevel = level) } }
-                    }
-                }
-            }
+        run {
             item(key = "safe_plan") {
                 SettingsSwitch(
                     icon = Icons.Outlined.VerifiedUser,

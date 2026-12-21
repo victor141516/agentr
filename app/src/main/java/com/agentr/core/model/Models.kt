@@ -33,6 +33,11 @@ data class Conversation(
      * conversation is confirmed. Reading into boxes does not taint; only content that reaches the agent does.
      */
     val tainted: Boolean = false,
+    /**
+     * Safe mode, fixed when the conversation is created (from the setting then) and never changed: turning the switch
+     * on or off only affects new conversations.
+     */
+    val safeMode: Boolean = false,
 )
 
 @Serializable

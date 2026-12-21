@@ -23,7 +23,7 @@ object SafePolicy {
         val destinationArgs: List<String> = emptyList(),
         /** False for tools whose arguments must never carry box content (memory, other agents, skills…). */
         val acceptsBoxes: Boolean = true,
-        /** Hidden from the model in safe mode (levels 0-2): replaced by safer tools (screen_act…). */
+        /** Hidden from the model in safe mode: replaced by safer tools (screen_act…). */
         val hiddenInSafeMode: Boolean = false,
     )
 
@@ -88,14 +88,17 @@ object SafePolicy {
         "set_working_directory" to noBoxes(clean(Kind.ACTION)),
         // Interaction.
         "ask_user" to noBoxes(clean()), "todo_write" to noBoxes(clean()),
-        // Other conversations: their text may hold anything, and their agents have tools.
-        "list_conversations" to clean(), "search_conversations" to dirty(), "read_conversation" to dirty(),
+        // Other conversations: the tools themselves box what comes from not-clean ones (opened without safe mode, or
+        // tainted) and hide their titles; clean ones are read as they are. Their agents have tools: no boxes in.
+        "list_conversations" to clean(), "search_conversations" to clean(), "read_conversation" to clean(),
         "rename_conversation" to clean(Kind.ACTION), "delete_conversation" to clean(Kind.ACTION),
-        "create_conversation" to noBoxes(dirty(Kind.ACTION)), "send_to_conversation" to noBoxes(dirty(Kind.ACTION)),
+        "create_conversation" to noBoxes(clean(Kind.ACTION)), "send_to_conversation" to noBoxes(clean(Kind.ACTION)),
         // Safe mode's own tools.
         "quarantine_transform" to clean(), "quarantine_ask" to clean(), "show_to_user" to clean(Kind.ACTION),
         "screen_act" to clean(Kind.ACTION), "propose_plan" to noBoxes(clean()),
         "list_boxes" to clean(),
+        // The one way for the agent itself to read a box: confirmed by the user, and it taints the conversation.
+        "read_box" to clean(),
     )
 
     val UNDECLARED = Safety(Returns.DIRTY, Kind.OUTPUT)
@@ -103,26 +106,11 @@ object SafePolicy {
     fun safety(tool: String): Safety = CATALOG[tool] ?: UNDECLARED
 
     /** Tools that only exist in safe mode. */
-    val SAFE_ONLY = setOf("quarantine_transform", "quarantine_ask", "show_to_user", "screen_act", "propose_plan", "list_boxes")
+    val SAFE_ONLY = setOf("quarantine_transform", "quarantine_ask", "show_to_user", "screen_act", "propose_plan", "list_boxes", "read_box")
 
-    // ---- Levels ------------------------------------------------------------------------------------------------
-
-    /**
-     * 0: only actions (tools that would return untrusted content are hidden); 1: actions and yes/no questions about
-     * the content; 2: boxes and the quarantined agent (default); 3: open, the content reaches the agent and every
-     * output is confirmed.
-     */
-    fun visible(tool: String, level: Int): Boolean {
-        val s = safety(tool)
-        if (level >= 3) return tool !in SAFE_ONLY || tool == "propose_plan" || tool == "list_boxes"
-        if (s.hiddenInSafeMode) return false
-        if (level == 0) {
-            if (s.returns == Returns.DIRTY && s.kind == Kind.READ) return false
-            if (tool in setOf("quarantine_transform", "quarantine_ask", "show_to_user", "list_boxes")) return false
-        }
-        if (level == 1 && tool in setOf("quarantine_transform", "show_to_user")) return false
-        return true
-    }
+    /** Whether a tool is offered to the model: in safe mode, raw screen tools are replaced by screen_act. */
+    fun visible(tool: String, safeMode: Boolean): Boolean =
+        if (safeMode) !safety(tool).hiddenInSafeMode else tool !in SAFE_ONLY
 
     // ---- Box references ----------------------------------------------------------------------------------------
 
