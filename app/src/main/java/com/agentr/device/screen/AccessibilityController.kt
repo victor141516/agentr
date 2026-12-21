@@ -281,7 +281,20 @@ class AccessibilityController(
     }
 
     override suspend fun typeText(text: String, element: ScreenElement?, clear: Boolean, submit: Boolean): String = withContext(Dispatchers.IO) {
-        val node = resolveInput(element)
+        val target = resolveInput(element)
+        setText(target, text, clear)?.let { method ->
+            val submitted = if (submit) " " + submit(target) else ""
+            return@withContext "Typed ${text.length} characters ($method).$submitted"
+        }
+        // It rejects text: often a search bar that only opens the real field when tapped (Gmail's results).
+        val field = openRealField(target)
+        val method = setText(field, text, clear) ?: insertFallback(field, text, clear)
+        val submitted = if (submit) " " + submit(field) else ""
+        "Typed ${text.length} characters ($method).$submitted"
+    }
+
+    /** Sets the text on the node itself; null when the field rejects it. */
+    private fun setText(node: AccessibilityNodeInfo, text: String, clear: Boolean): String? {
         val current = if (node.isShowingHintText) "" else node.text?.toString().orEmpty()
         val start = node.textSelectionStart
         val end = node.textSelectionEnd
@@ -291,23 +304,31 @@ class AccessibilityController(
                 current.replaceRange(start, end, text) to start + text.length
             else -> current + text to current.length + text.length
         }
-        val method = when {
-            node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
-                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, newText)
-            }) -> {
-                node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, Bundle().apply {
-                    putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, cursor)
-                    putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, cursor)
-                })
-                if (clear || node.isPassword) "set the field text" else "inserted the text"
-            }
-            else -> insertFallback(node, text, clear)
-        }
-        val submitted = if (submit) " " + submit(node) else ""
-        "Typed ${text.length} characters ($method).$submitted"
+        val done = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, newText)
+        })
+        if (!done) return null
+        node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, Bundle().apply {
+            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, cursor)
+            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, cursor)
+        })
+        return if (clear || node.isPassword) "set the field text" else "inserted the text"
     }
 
-    /** Used when the field rejects ACTION_SET_TEXT: shell `input text`, else clipboard paste. */
+    /**
+     * Taps [node] and returns the text field that takes the focus. Key events go to whatever has the focus, and with no
+     * field focused an app may run them as shortcuts (Gmail: compose, archive, mute), so without one nothing is typed.
+     */
+    private suspend fun openRealField(node: AccessibilityNodeInfo): AccessibilityNodeInfo {
+        node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        repeat(FIELD_FOCUS_TRIES) {
+            delay(FOCUS_SETTLE_MS)
+            findFocusedInput()?.takeIf { it.refresh() && it.isFocused }?.let { return it }
+        }
+        throw ToolException("This field rejects text and tapping it did not focus a text field, so nothing was typed. Read the screen again and pass the field that is open now.")
+    }
+
+    /** Used when the focused field rejects ACTION_SET_TEXT: shell `input text`, else clipboard paste. */
     private suspend fun insertFallback(node: AccessibilityNodeInfo, text: String, clear: Boolean): String {
         node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         if (clear) {
@@ -452,6 +473,7 @@ class AccessibilityController(
         const val SCREENSHOT_RETRY_MS = 400L
         const val SCREENSHOT_ATTEMPTS = 3
         const val FOCUS_SETTLE_MS = 350L
+        const val FIELD_FOCUS_TRIES = 6
         const val MAX_ANCESTOR_HOPS = 6
         const val MAX_ANCESTOR_AREA = 0.6
         const val IDLE_QUIET_MS = 400L
