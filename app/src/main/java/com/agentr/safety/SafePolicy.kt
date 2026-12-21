@@ -91,7 +91,7 @@ object SafePolicy {
         // Other conversations: the tools themselves box what comes from not-clean ones (opened without safe mode, or
         // tainted) and hide their titles; clean ones are read as they are. Their agents have tools: no boxes in.
         "list_conversations" to clean(), "search_conversations" to clean(), "read_conversation" to clean(),
-        "rename_conversation" to clean(Kind.ACTION), "delete_conversation" to clean(Kind.ACTION),
+        "rename_conversation" to noBoxes(clean(Kind.ACTION)), "delete_conversation" to clean(Kind.ACTION),
         "create_conversation" to noBoxes(clean(Kind.ACTION)), "send_to_conversation" to noBoxes(clean(Kind.ACTION)),
         // Safe mode's own tools.
         "quarantine_transform" to clean(), "quarantine_ask" to clean(), "quarantine_fill" to clean(), "show_to_user" to clean(Kind.ACTION),
@@ -134,6 +134,26 @@ object SafePolicy {
 
     /** Whether a raw JSON value text mentions a box at all (any form, even malformed: counts as a reference). */
     fun mentionsBox(text: String): Boolean = BOX_ID.containsMatchIn(text)
+
+    /**
+     * Tools that work with box ids themselves: their arguments keep the references. Substituting them would put the
+     * content where an id or the agent's own task goes (and quote it back in an "unknown box" error).
+     */
+    val TAKES_REFS = setOf("quarantine_transform", "quarantine_ask", "quarantine_fill", "show_to_user", "read_box", "screen_act")
+
+    fun substitutes(tool: String): Boolean = tool !in TAKES_REFS
+
+    /**
+     * Whether what [tool] says back (its result or its error) may hold untrusted text and must be boxed: it reads
+     * untrusted content, or it ran with box content in its arguments and could quote it.
+     */
+    fun answerIsDirty(tool: String, args: String, isError: Boolean): Boolean = when {
+        safety(tool).returns == Returns.DIRTY -> true
+        !mentionsBox(args) -> false
+        // It substitutes the typed text itself; its results are code's words, but a failed command may quote the text.
+        tool == "screen_act" -> isError
+        else -> substitutes(tool)
+    }
 
     // ---- Slots (quarantine_fill) -------------------------------------------------------------------------------
 

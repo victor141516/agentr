@@ -135,6 +135,27 @@ class SafePolicyTest {
         assertTrue(SafePlan.validate(notOutput, user, emptyList()) != null)
     }
 
+    // Regression: quarantine_ask(boxes=["box:ID"]) got the content instead of the id and quoted it in its error.
+    @Test fun boxToolsKeepReferences() {
+        SafePolicy.CATALOG.keys.filter { it.startsWith("quarantine_") }.plus(listOf("show_to_user", "read_box", "screen_act"))
+            .forEach { assertFalse("$it must get the reference", SafePolicy.substitutes(it)) }
+        assertTrue(SafePolicy.substitutes("send_sms"))
+    }
+
+    @Test fun answersThatMayQuoteUntrustedTextAreBoxed() {
+        val ref = """{"text":"box:box_0123456789abcdef0123"}"""
+        // Tools that read untrusted content: results and errors.
+        assertTrue(SafePolicy.answerIsDirty("read_screen", "{}", isError = false))
+        assertTrue(SafePolicy.answerIsDirty("fetch_url", "{}", isError = true))
+        // Clean tools: only when they ran with box content.
+        assertFalse(SafePolicy.answerIsDirty("launch_app", "{}", isError = true))
+        assertTrue(SafePolicy.answerIsDirty("launch_app", ref, isError = true))
+        assertTrue(SafePolicy.answerIsDirty("clipboard_set", ref, isError = false))
+        assertFalse(SafePolicy.answerIsDirty("quarantine_ask", ref, isError = false))
+        assertFalse(SafePolicy.answerIsDirty("screen_act", ref, isError = false))
+        assertTrue(SafePolicy.answerIsDirty("screen_act", ref, isError = true))
+    }
+
     @Test fun slotsAreReducedByCode() {
         assertEquals(listOf("from", "subject"), SafePolicy.templateSlots("De {{from}}: {{subject}} ({{from}}) {{box:box_0123456789abcdef0123}}"))
         val v = SafePolicy.slotValues("""```json

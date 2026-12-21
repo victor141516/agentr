@@ -40,8 +40,8 @@ The agent that holds the tools never reads untrusted content (web, messages, not
 
 | Rule | Implementation |
 |---|---|
-| Interception | `after()`: a tool with `returns=DIRTY` → box; the agent gets `box.describe()` only. Internal sources pass through. |
-| Substitution | `before()`: `"box:ID"` as a whole string argument, or `{{box:ID}}` inside one, replaced by the content at run time (sanitized for outputs). |
+| Interception | `after()`: a tool with `returns=DIRTY` → box; the agent gets `box.describe()` only. Internal sources pass through. The same goes for errors (thrown or returned), and for anything said by a tool that ran with box content in its arguments, since it may quote it (`SafePolicy.answerIsDirty`). |
+| Substitution | `before()`: `"box:ID"` as a whole string argument, or `{{box:ID}}` inside one, replaced by the content at run time (sanitized for outputs). Not for the tools that take box ids themselves (`SafePolicy.TAKES_REFS`). |
 | P1 | `before()`: any box id in a `destinationArgs` value → refused. |
 | Confirmation | One rule (Víctor, 21-dic): nothing is confirmed while the agent itself has not read untrusted content. A tool that would bring untrusted content to the agent is confirmed with a warning, and accepting it **taints the conversation** (`Conversation.tainted`, persisted). From then on, every non-read action is confirmed. Reading into boxes does not taint, because the agent never reads them. The only tool that delivers dirty content to the agent is `read_box`, the last resort: its confirmation shows the box's content. |
 | P3 / P4 | The main agent reads a box only through `read_box`, confirmed and tainting; quarantined calls have `tools = emptyList()`. |

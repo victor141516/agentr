@@ -120,7 +120,7 @@ class SafeRuntime(private val graph: AppGraph) {
         }
         // Substitute box references by their content.
         val usedBoxes = referenced.toList()
-        val substituted = if (usedBoxes.isEmpty() || tool == "read_box") args else substitute(conversationId, args, sanitize = safety.kind == SafePolicy.Kind.OUTPUT,
+        val substituted = if (usedBoxes.isEmpty() || !SafePolicy.substitutes(tool)) args else substitute(conversationId, args, sanitize = safety.kind == SafePolicy.Kind.OUTPUT,
             keepLinks = trustedDestination(safety, args, settings))
 
         // DLP on anything that leaves, always: secrets are blocked, not confirmed.
@@ -237,14 +237,18 @@ class SafeRuntime(private val graph: AppGraph) {
 
     /**
      * P: automatic interception. A tool that returns untrusted content has its result boxed; the agent gets only the
-     * reference and metadata. Internal sources (configured) pass through.
+     * reference and metadata. Errors too (they may quote what was read), and anything said by a tool that ran with box
+     * content in its arguments. [args] are the agent's own, with the references. Internal sources (configured) pass
+     * through.
      */
     fun after(conversationId: String, tool: String, args: JsonObject, out: ToolOutput, settings: AppSettings): ToolOutput {
-        val safety = SafePolicy.safety(tool)
-        if (safety.returns != SafePolicy.Returns.DIRTY || out.isError) return out
-        if (internalSource(tool, args, settings)) return out
-        // Waiting a fixed time reads nothing.
-        if (tool == "wait" && args["until_text"] == null) return out
+        val raw = args.toString()
+        if (!SafePolicy.answerIsDirty(tool, raw, out.isError)) return out
+        if (!SafePolicy.mentionsBox(raw)) {
+            if (internalSource(tool, args, settings)) return out
+            // Waiting a fixed time reads nothing.
+            if (tool == "wait" && args["until_text"] == null) return out
+        }
         task(conversationId).dirtyRead = true
         val box = boxes.put(
             conversationId, typeOf(tool), originOf(tool, args), out.text,
@@ -252,10 +256,12 @@ class SafeRuntime(private val graph: AppGraph) {
         )
         audit.log(conversationId, "boxed", "${box.id} from $tool (${box.size} chars, ${out.images.size} images)")
         return ToolOutput(
-            "The result went into a box (untrusted content; you cannot read it): ${box.describe()}.\n" +
+            (if (out.isError) "The tool FAILED. Its error message" else "The tool ran. The result") +
+                " went into a box (untrusted content; you cannot read it): ${box.describe()}.\n" +
                 "To use it: quarantine_transform (make a text from it), quarantine_ask (a yes/no question), " +
                 "show_to_user (the user reads it), or pass \"box:${box.id}\" as a text argument of a tool. " +
                 "Only if none of that can work: read_box (needs the user's permission and taints the conversation).",
+            isError = out.isError,
             files = out.files,
         )
     }

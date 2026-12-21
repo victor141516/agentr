@@ -615,6 +615,12 @@ class AgentManager(private val graph: AppGraph) {
         updateRun(id) { it.copy(phase = RunPhase.TOOL, status = summary, activeTool = tool.name) }
         val started = SystemClock.uptimeMillis()
         fun elapsed() = SystemClock.uptimeMillis() - started
+        // Safe mode: an error may quote untrusted content, so it goes through the same boxing as a result.
+        fun failed(message: String): Part.ToolResult {
+            val error = com.agentr.tools.ToolOutput.error(message)
+            val out = if (settings.safeMode) graph.safety.after(id, tool.name, args, error, settings) else error
+            return Part.ToolResult(call.id, call.name, out.text, isError = true, status = ToolStatus.ERROR, durationMs = elapsed())
+        }
         return try {
             // Questions wait for the user as long as needed; other tools get a time limit.
             val context = ToolContext(graph.app, graph, id, settings, call.id)
@@ -632,11 +638,11 @@ class AgentManager(private val graph: AppGraph) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: ToolException) {
-            Part.ToolResult(call.id, call.name, e.message.orEmpty(), isError = true, status = ToolStatus.ERROR, durationMs = elapsed())
+            failed(e.message.orEmpty())
         } catch (e: SecurityException) {
-            Part.ToolResult(call.id, call.name, "Permission denied: ${e.message}. The user can grant it in Agentr › Ajustes › Permisos.", isError = true, status = ToolStatus.ERROR, durationMs = elapsed())
+            failed("Permission denied: ${e.message}. The user can grant it in Agentr › Ajustes › Permisos.")
         } catch (e: Exception) {
-            Part.ToolResult(call.id, call.name, "${e.javaClass.simpleName}: ${e.message}", isError = true, status = ToolStatus.ERROR, durationMs = elapsed())
+            failed("${e.javaClass.simpleName}: ${e.message}")
         } finally {
             updateRun(id) { it.copy(activeTool = null) }
         }
