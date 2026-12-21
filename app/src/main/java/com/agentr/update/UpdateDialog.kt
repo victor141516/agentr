@@ -83,7 +83,8 @@ private fun UpdateDialog(release: AppUpdater.Release, updater: AppUpdater) {
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { scope.launch { updater.install(release) } }) { Text("Actualizar") } },
+        // Not the dialog's scope: install() hides this dialog at once, which would cancel the download.
+        confirmButton = { TextButton(onClick = { updater.installInBackground(release) }) { Text("Actualizar") } },
         dismissButton = {
             Column(horizontalAlignment = androidx.compose.ui.Alignment.End) {
                 TextButton(onClick = { updater.dismiss() }) { Text("No ahora") }

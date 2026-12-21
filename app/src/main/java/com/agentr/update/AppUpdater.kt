@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -148,6 +149,11 @@ class AppUpdater(private val graph: AppGraph) {
             Log.w(TAG, "Update failed", e)
             _state.value = State.Failed(e.message ?: "No se pudo descargar la actualización.")
         }
+    }
+
+    /** [install] in the app's scope, so it outlives the screen or dialog that started it. */
+    fun installInBackground(release: Release) {
+        graph.scope.launch { install(release) }
     }
 
     private fun download(release: Release): File {
