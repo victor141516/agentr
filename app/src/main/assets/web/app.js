@@ -366,11 +366,18 @@ function renderPrompt(run) {
     // Over plain HTTP anyone on the network could read it.
     box.innerHTML = head + (window.isSecureContext
       ? `<textarea id="secret-value" class="secret" rows="1" autocomplete="off" spellcheck="false" placeholder="Clave"></textarea>
-         <div class="muted small">Se guarda cifrada en el móvil. Ni el agente ni el proveedor de IA la reciben, solo su nombre.</div>
-         <div class="opts"><button class="btn primary" id="secret-save">Guardar</button><button class="btn" id="secret-no">No darla</button></div>`
+         <div class="muted small">${s.exists ? 'Ya hay una guardada con este nombre: la nueva la sustituye. Si dejas el campo vacío, se borra.' : 'Se guarda cifrada en el móvil. Ni el agente ni el proveedor de IA la reciben, solo su nombre.'}</div>
+         <div class="opts"><button class="btn primary" id="secret-save"></button><button class="btn" id="secret-no">${s.exists ? 'Dejar la actual' : 'No darla'}</button></div>`
       : `<div class="muted small">Esta conexión no es segura (HTTP): escríbela en el móvil.</div><div class="opts"><button class="btn" id="secret-no">No darla</button></div>`);
     const answer = (body) => api(`/api/conversations/${c.id}/secret`, body);
-    if ($('secret-save')) $('secret-save').onclick = () => { const v = $('secret-value').value.trim(); if (v) answer({ value: v }); };
+    if ($('secret-save')) {
+      const typed = () => $('secret-value').value.trim();
+      const label = () => { $('secret-save').textContent = !s.exists ? 'Guardar' : typed() ? 'Sustituir' : 'Borrar la guardada'; };
+      label();
+      $('secret-value').oninput = label;
+      // Empty only means something when there is one to delete.
+      $('secret-save').onclick = () => { if (typed() || s.exists) answer({ value: typed() }); };
+    }
     $('secret-no').onclick = () => answer({});
     box.classList.remove('hidden');
     return;

@@ -88,7 +88,7 @@ object SafePolicy {
         "set_working_directory" to noBoxes(clean(Kind.ACTION)),
         // Interaction.
         "ask_user" to noBoxes(clean()), "todo_write" to noBoxes(clean()),
-        "request_secret" to noBoxes(clean()), "list_secrets" to clean(),
+        "request_secret" to noBoxes(clean(Kind.ACTION)), "list_secrets" to clean(),
         // Other conversations: the tools themselves box what comes from not-clean ones (opened without safe mode, or
         // tainted) and hide their titles; clean ones are read as they are. Their agents have tools: no boxes in.
         "list_conversations" to clean(), "search_conversations" to clean(), "read_conversation" to clean(),

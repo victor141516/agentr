@@ -18,6 +18,7 @@ class PromptBracesTest {
     }
 
     @Test fun secretsKeepTheReference() {
+        assertFalse(render("secrets").contains("{{open}}"))
         assertTrue(render("secrets").contains("{{secret:NAME}}"))
         assertTrue(render("secrets").contains("{{secret:OPENAI_API_KEY}}"))
     }

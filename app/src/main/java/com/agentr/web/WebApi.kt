@@ -160,7 +160,7 @@ class WebApi(private val context: Context, private val graph: AppGraph) {
             "unqueue" -> return HttpResponse.json(buildJsonObject { put("text", agent.unqueue(id)) }.toString())
             "approve" -> agent.respondApproval(id, body.b("approved") == true, body.b("always") == true)
             "answer" -> agent.answerQuestion(id, body.s("answer").orEmpty())
-            // The value goes to the encrypted store; no value = the user declines.
+            // The value goes to the encrypted store; no value = the user declines, empty = delete the saved one.
             "secret" -> agent.answerSecret(id, body.s("value"))
             "rename" -> body.s("title")?.takeIf { it.isNotBlank() }?.let { graph.conversations.rename(id, it.trim()) }
             "pin" -> graph.conversations.setPinned(id, body.b("pinned") == true)
@@ -345,7 +345,7 @@ class WebApi(private val context: Context, private val graph: AppGraph) {
             }
         }
         r.pendingSecret?.let { s ->
-            putJsonObject("secret") { put("id", s.id); put("name", s.name); put("purpose", s.purpose) }
+            putJsonObject("secret") { put("id", s.id); put("name", s.name); put("purpose", s.purpose); put("exists", s.exists) }
         }
         r.pendingQuestion?.let { q ->
             putJsonObject("question") {

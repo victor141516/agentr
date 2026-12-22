@@ -66,8 +66,11 @@ data class QuestionRequest(
     val allowOther: Boolean,
 )
 
-/** A key or password from `request_secret` the user has to type in its own field (it is not a chat message). */
-data class SecretRequest(val id: String, val name: String, val purpose: String)
+/**
+ * A key or password from `request_secret` the user has to type in its own field (it is not a chat message). [exists]: one
+ * is saved with that name, so a new value replaces it and an empty one deletes it.
+ */
+data class SecretRequest(val id: String, val name: String, val purpose: String, val exists: Boolean = false)
 
 /** Live state of a running turn; persisted messages live in the ConversationRepository. */
 data class LiveRun(
@@ -282,11 +285,14 @@ class AgentManager(private val graph: AppGraph) {
         return questions[conversationId]?.complete(answer.trim()) == true
     }
 
-    /** Asks the user for the secret [name] in its own field; null when they decline. The value never enters the conversation. */
-    suspend fun askSecret(conversationId: String, callId: String, name: String, purpose: String): String? {
+    /**
+     * Asks the user for the secret [name] in its own field: the value, empty to delete the saved one, or null when they
+     * decline. The value never enters the conversation.
+     */
+    suspend fun askSecret(conversationId: String, callId: String, name: String, purpose: String, exists: Boolean): String? {
         val deferred = CompletableDeferred<String?>()
         secretRequests[conversationId] = deferred
-        val request = SecretRequest(callId, name, purpose)
+        val request = SecretRequest(callId, name, purpose, exists)
         updateRun(conversationId) { it.copy(phase = RunPhase.WAITING_ANSWER, status = "Esperando la clave", pendingSecret = request) }
         Notifications.secret(graph, conversationId, request)
         return try {
@@ -298,9 +304,9 @@ class AgentManager(private val graph: AppGraph) {
         }
     }
 
-    /** The user's answer to a pending [askSecret]: the value, or null to decline. False when none is waiting. */
+    /** The user's answer to a pending [askSecret]: the value, empty to delete, or null to decline. False when none is waiting. */
     fun answerSecret(conversationId: String, value: String?): Boolean =
-        secretRequests[conversationId]?.complete(value?.trim()?.ifEmpty { null }) == true
+        secretRequests[conversationId]?.complete(value?.trim()) == true
 
     /** Drops everything after the last user message and runs again. */
     fun regenerate(conversationId: String) {

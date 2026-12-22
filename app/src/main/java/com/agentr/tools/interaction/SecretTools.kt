@@ -23,29 +23,43 @@ object RequestSecretTool : AgentTool {
         "Ask the user for a secret (API key, password, token) in a private field: you never see the value, it is stored encrypted " +
             "and you get only its name. Then write {{secret:NAME}} where the value goes, and the app puts it in when the tool runs: in " +
             "run_shell commands, in the text of type_text and screen_act, in file contents, URLs and messages. In tool results the value " +
-            "is replaced by {{secret:NAME}}. Always use this instead of asking for a secret in the chat. If it is already saved you are " +
-            "told so and the user is not asked, unless replace=true (the saved one is wrong or expired). The run pauses until they answer."
+            "is replaced by {{secret:NAME}}, so you may print it or use it in any command. Always use this instead of asking for a secret " +
+            "in the chat. A name that already exists is replaced by the new value: to use a saved one, just write its reference (see " +
+            "list_secrets). If the user saves the field empty, the saved secret is deleted; with delete=true you delete it yourself, " +
+            "without asking. The run pauses until they answer."
     override val parameters: JsonObject = schema {
         string("name", "Name for it: capital letters, digits and _, e.g. OPENAI_API_KEY", required = true)
-        string("purpose", "What it is for and where to find it, short and in the user's language", required = true)
-        boolean("replace", "Ask again even if it is already saved (default false)")
+        string("purpose", "What it is for and where to find it, short and in the user's language (not needed with delete)")
+        boolean("delete", "Delete the saved secret instead of asking for it (default false)")
     }
     override val waitsForUser = true
 
-    override fun summarize(args: JsonObject): String = "Pedir ${args.str("name").orEmpty().take(40)}"
+    override fun summarize(args: JsonObject): String =
+        (if (args.bool("delete") == true) "Borrar " else "Pedir ") + args.str("name").orEmpty().take(40)
 
     override suspend fun run(args: JsonObject, ctx: ToolContext): ToolOutput {
         val name = args.str("name")?.trim().orEmpty()
         if (!SecretText.validName(name)) return ToolOutput.error("Invalid name '${name.take(60)}': 2-40 capital letters, digits and _, starting with a letter.")
         val secrets = ctx.graph.secrets
-        val usage = "Use it as ${SecretText.ref(name)}."
-        if (secrets.has(name) && args.bool("replace") != true) return ok("$name is already saved. $usage")
+        if (args.bool("delete") == true) return delete(ctx, name)
+        val existed = secrets.has(name)
         val purpose = args.str("purpose")?.trim().orEmpty()
-        val value = ctx.graph.agent.askSecret(ctx.conversationId, ctx.callId, name, purpose)
-            ?: return ToolOutput.error("The user did not give $name. Do not ask for it in the chat.")
+        val value = ctx.graph.agent.askSecret(ctx.conversationId, ctx.callId, name, purpose, existed)
+            ?: return ToolOutput.error(
+                "The user did not give $name." + (if (existed) " The one saved before is still there." else "") + " Do not ask for it in the chat.",
+            )
+        if (value.isEmpty()) return delete(ctx, name)
         secrets.put(name, value, purpose)
-        val short = if (value.length < SecretText.MIN_HIDDEN) " It is too short to be hidden in results: do not print it." else ""
-        return ok("$name saved. $usage$short")
+        val short = if (value.length < SecretText.MIN_HIDDEN) {
+            " It has fewer than ${SecretText.MIN_HIDDEN} characters, so it is NOT replaced in results: printing it would show it."
+        } else ""
+        return ok("$name ${if (existed) "replaced" else "saved"}. Use it as ${SecretText.ref(name)}.$short")
+    }
+
+    private fun delete(ctx: ToolContext, name: String): ToolOutput {
+        if (!ctx.graph.secrets.has(name)) return ok("There is no secret named $name.")
+        ctx.graph.secrets.remove(name)
+        return ok("$name deleted. Its value is no longer known, so it is not replaced in results any more.")
     }
 }
 

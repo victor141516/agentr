@@ -265,7 +265,10 @@ private fun ApprovalCard(request: ApprovalRequest, haptics: Boolean, onApproval:
     }
 }
 
-/** A `request_secret` field: what is typed goes to the encrypted store, not to the chat (null = the user declines). */
+/**
+ * A `request_secret` field: what is typed goes to the encrypted store, not to the chat (null = the user declines; empty,
+ * only when one is saved with that name = delete it).
+ */
 @Composable
 private fun SecretCard(request: com.agentr.agent.SecretRequest, haptics: Boolean, onValue: (String?) -> Unit) {
     val feedback = LocalHapticFeedback.current
@@ -298,20 +301,21 @@ private fun SecretCard(request: com.agentr.agent.SecretRequest, haptics: Boolean
                 supportingText = {
                     Text(
                         if (short) "Es muy corta: si aparece en un resultado, el agente la verá."
+                        else if (request.exists) "Ya hay una guardada con este nombre: la nueva la sustituye. Si dejas el campo vacío, se borra."
                         else "Se guarda cifrada en el móvil. Ni el agente ni el proveedor de IA la reciben, solo su nombre.",
                     )
                 },
                 modifier = Modifier.fillMaxWidth(),
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), modifier = Modifier.fillMaxWidth()) {
-                TextButton(onClick = { onValue(null) }) { Text("No darla") }
+                TextButton(onClick = { onValue(null) }) { Text(if (request.exists) "Dejar la actual" else "No darla") }
                 Button(
                     onClick = {
                         if (haptics) feedback.performHapticFeedback(HapticFeedbackType.Confirm)
                         onValue(value)
                     },
-                    enabled = value.isNotBlank(),
-                ) { Text("Guardar") }
+                    enabled = value.isNotBlank() || request.exists,
+                ) { Text(if (!request.exists) "Guardar" else if (value.isBlank()) "Borrar la guardada" else "Sustituir") }
             }
         }
     }

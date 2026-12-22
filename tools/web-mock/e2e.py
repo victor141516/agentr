@@ -357,6 +357,18 @@ def test_secret_declined(b):
     b.wait("document.getElementById('messages').innerText.includes('Vale, sin clave.')", what="declined")
 
 
+def test_secret_replace_or_delete(b):
+    open_app(b)
+    new_chat_and_send(b, "necesitas una clave guardada")
+    b.wait("document.getElementById('secret-save')?.innerText === 'Borrar la guardada'", what="empty field deletes")
+    b.type("#secret-value", "sk-nueva")
+    b.wait("document.getElementById('secret-save').innerText === 'Sustituir'", what="typed value replaces")
+    b.js("document.getElementById('secret-value').value = ''")
+    b.click("#secret-save")
+    idle(b)
+    b.wait("document.getElementById('messages').innerText.includes('Borrada.')", what="empty value sent")
+
+
 def test_question_typed_answer(b):
     open_app(b)
     new_chat_and_send(b, "hazme una pregunta")
