@@ -19,6 +19,9 @@
 {{#todo}}
 {{> todo}}
 {{/todo}}
+{{#secrets}}
+{{> secrets}}
+{{/secrets}}
 {{#safeMode}}
 
 {{> safe_mode}}

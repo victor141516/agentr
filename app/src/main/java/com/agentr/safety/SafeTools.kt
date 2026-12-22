@@ -365,7 +365,7 @@ private val screenAct = tool(
     val confirmReason = if (graph.safety.isTainted(conversationId))
         "La conversación está contaminada: el agente ya ha leído contenido no fiable, así que todas sus acciones se confirman." else null
     val typed = text?.let { t ->
-        if (!typedFromBox) t else SafePolicy.substitute(t) { id -> graph.safety.boxes.content(conversationId, id)?.let { SafePolicy.sanitize(it).text } }
+        if (!typedFromBox) t else SafePolicy.substitute(t) { id -> graph.safety.boxes.content(conversationId, id)?.let { com.agentr.secrets.SecretText.defuse(SafePolicy.sanitize(it).text) } }
     }
     if (typed != null && SafePolicy.leaks(typed, graph.safety.knownSecretsForScreen()).isNotEmpty()) {
         fail("Blocked by safe mode: the text would type sensitive data.")
@@ -416,7 +416,7 @@ private val screenAct = tool(
                 if (!viaShell) controller.tap(point!!.first, point.second)
                 "Tapped the target."
             }
-            verb == "type" -> controller.typeText(typed.orEmpty(), element, clear = args.bool("clear") ?: false, submit = args.bool("submit") ?: false)
+            verb == "type" -> controller.typeText(graph.secrets.resolve(typed.orEmpty()), element, clear = args.bool("clear") ?: false, submit = args.bool("submit") ?: false)
             verb == "long_press" -> "Long-pressed the element (${controller.longClick(element)})."
             else -> "Tapped the element (${controller.click(element)})."
         }

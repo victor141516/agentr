@@ -35,6 +35,8 @@ class AppGraph(val app: Application) {
 
     val settings by lazy { SettingsRepository(app, scope) }
     val credentials by lazy { CredentialStore(app) }
+    /** The user's keys and passwords the agent uses by name (docs/secrets.md). */
+    val secrets by lazy { com.agentr.secrets.SecretStore(app) }
     val auth by lazy { AuthManager(this) }
     val conversations by lazy { ConversationRepository(app, scope).also { it.safeModeDefault = { settings.current.safeMode } } }
     val memory by lazy { MemoryRepository(app) }
