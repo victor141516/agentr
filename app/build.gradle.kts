@@ -18,8 +18,8 @@ android {
         // The UI is Spanish: keep library strings only for Spanish and the English fallback.
         androidResources { localeFilters += listOf("es", "en") }
         targetSdk = 36
-        versionCode = 8
-        versionName = "0.5.3"
+        versionCode = 9
+        versionName = "0.6.0"
     }
 
     buildTypes {
