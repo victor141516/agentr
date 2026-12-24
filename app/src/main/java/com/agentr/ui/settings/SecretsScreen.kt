@@ -83,6 +83,7 @@ internal fun SecretsScreen(onBack: () -> Unit) {
 
     if (adding) SecretDialog(
         exists = { name -> secrets.any { it.name == name } },
+        reserved = graph.secrets::isReserved,
         onDismiss = { adding = false },
     ) { name, value, purpose ->
         adding = false
@@ -99,11 +100,16 @@ internal fun SecretsScreen(onBack: () -> Unit) {
 }
 
 @Composable
-private fun SecretDialog(exists: (String) -> Boolean, onDismiss: () -> Unit, onSave: (name: String, value: String, purpose: String) -> Unit) {
+private fun SecretDialog(
+    exists: (String) -> Boolean,
+    reserved: (String) -> Boolean,
+    onDismiss: () -> Unit,
+    onSave: (name: String, value: String, purpose: String) -> Unit,
+) {
     var name by remember { mutableStateOf("") }
     var value by remember { mutableStateOf("") }
     var purpose by remember { mutableStateOf("") }
-    val valid = SecretText.validName(name)
+    val valid = SecretText.validName(name) && !reserved(name)
     AppAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Nueva clave") },
@@ -117,6 +123,7 @@ private fun SecretDialog(exists: (String) -> Boolean, onDismiss: () -> Unit, onS
                     singleLine = true,
                     isError = name.isNotEmpty() && !valid,
                     supportingText = when {
+                        reserved(name) -> { { Text("Este nombre lo usa Agentr") } }
                         name.isNotEmpty() && !valid -> { { Text("Al menos 2 caracteres, empezando por una letra") } }
                         exists(name) -> { { Text("Ya existe: se sustituirá") } }
                         else -> null

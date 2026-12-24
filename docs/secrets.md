@@ -16,6 +16,8 @@ The agent knows only a secret's name. It writes `{{secret:NAME}}`; code puts the
    - What the user writes in the chat, if it is an already saved secret.
    - Every request to the AI provider: `ProviderFactory.create` wraps the provider, and the compactor's native call hides it itself.
 
+The app can also provide secrets of its own (`SecretStore.Live`), with their value of the moment: today `CLAUDE_TOKEN`, for the transcribe program (docs/transcribe.md). They work only in `run_shell`, are listed by `list_secrets`, and their names cannot be asked for, replaced or deleted.
+
 `SecretText` holds the pure rules and `SecretTextTest` their tests.
 
 ## What it does not cover

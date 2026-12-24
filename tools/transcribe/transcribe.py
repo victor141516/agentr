@@ -3,8 +3,8 @@
 
     transcribe FILE [-l es] [-o out.txt] [-t]
 
-Prints the text on stdout and the progress on stderr. Run it through the launcher next to it (transcribe.sh), which asks
-the Agentr app for the session and gives it on stdin (docs/transcribe.md). Needs ffmpeg; Python's standard library only.
+Prints the text on stdout and the progress on stderr. The account's access token comes in the environment variable
+CLAUDE_TOKEN (docs/transcribe.md). Needs ffmpeg; Python's standard library only.
 """
 import argparse
 import array
@@ -26,15 +26,12 @@ RATE = 16000
 BYTES_PER_S = RATE * 2
 CHUNK = BYTES_PER_S // 10
 FRAME_S = 0.05
-# Exit code when the session is refused: the launcher asks Agentr to renew it and tries once more.
-REFUSED = 75
+SERVICE = "wss://api.anthropic.com/api/ws/speech_to_text/voice_stream"
+# The Claude Code version it identifies as, like the app (auth/ClaudeCodeVersion.kt).
+CLAUDE_CODE = "2.1.358"
 
 
 class Failure(Exception):
-    pass
-
-
-class Unauthorized(Failure):
     pass
 
 
@@ -46,19 +43,15 @@ def log(text):
     print(text, file=sys.stderr, flush=True)
 
 
-# ---- Session (from the Agentr app) -------------------------------------------------------------------------------
+# ---- Session -----------------------------------------------------------------------------------------------------
 
-def read_session():
-    """The service's address and headers, as Agentr's ShellBridge answers them."""
-    answer = "" if sys.stdin.isatty() else sys.stdin.read()
-    try:
-        data = json.loads(answer)
-    except ValueError:
-        lines = answer.strip().splitlines()
-        raise Failure("Agentr did not give a session (is it installed and up to date?): " + (lines[0] if lines else "no answer"))
-    if "error" in data:
-        raise Failure("Agentr: " + data["error"])
-    return data
+def session_headers():
+    # Taken out of the environment, so ffmpeg does not inherit it.
+    token = os.environ.pop("CLAUDE_TOKEN", "").strip()
+    os.environ.pop("AGENTR_SECRET_CLAUDE_TOKEN", None)
+    if not token:
+        raise Failure("CLAUDE_TOKEN is empty. In Agentr's run_shell: CLAUDE_TOKEN={{secret:CLAUDE_TOKEN}} sh /data/local/tmp/transcribe FILE")
+    return {"Authorization": "Bearer " + token, "User-Agent": f"claude-cli/{CLAUDE_CODE} (external, cli)", "x-app": "cli"}
 
 
 # ---- WebSocket ---------------------------------------------------------------------------------------------------
@@ -86,7 +79,7 @@ class WebSocket:
         if status != 101:
             body = self.buf[:300].decode("utf-8", "replace").strip()
             if status == 401:
-                raise Unauthorized("Claude refused the session")
+                raise Failure("Claude refused the token (401). Run the command again: Agentr puts the current one in each time")
             if status == 429 or status >= 500:
                 raise Retry(f"the service answered {status}: {body}")
             raise Failure(f"the service answered {status}: {body}")
@@ -189,7 +182,7 @@ def transcribe_piece(session, pcm, a, progress):
         "encoding": "linear16", "sample_rate": RATE, "channels": 1, "endpointing_ms": 300, "utterance_end_ms": 1000,
         "language": a.language, "use_conversation_engine": "true", "stt_provider": "deepgram-nova3",
     })
-    ws = WebSocket(session["url"] + "?" + query, session["headers"])
+    ws = WebSocket(SERVICE + "?" + query, session)
     done, current, sent, closing, ended = [], "", 0, False, False
     error = None
 
@@ -288,7 +281,7 @@ def main():
     if not os.path.isfile(a.file):
         raise Failure(f"no such file: {a.file}")
     began = time.time()
-    session = read_session()
+    session = session_headers()
     pcm = decode(a.file)
     total = len(pcm)
     pieces = split(pcm, a.piece)
@@ -321,9 +314,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except Unauthorized as e:
-        log(f"transcribe: {e}")
-        sys.exit(REFUSED)
     except Failure as e:
         log(f"transcribe: {e}")
         sys.exit(1)

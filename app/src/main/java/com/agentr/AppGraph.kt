@@ -36,7 +36,15 @@ class AppGraph(val app: Application) {
     val settings by lazy { SettingsRepository(app, scope) }
     val credentials by lazy { CredentialStore(app) }
     /** The user's keys and passwords the agent uses by name (docs/secrets.md). */
-    val secrets by lazy { com.agentr.secrets.SecretStore(app) }
+    val secrets by lazy {
+        val claude = com.agentr.secrets.SecretStore.Live(
+            name = "CLAUDE_TOKEN",
+            purpose = "temporary access token of the Claude account signed in to Agentr, always current; only in run_shell, for the transcribe program",
+            available = { credentials.current.claude != null },
+            fetch = { auth.claudeAccessToken() },
+        )
+        com.agentr.secrets.SecretStore(app, live = listOf(claude))
+    }
     val auth by lazy { AuthManager(this) }
     val conversations by lazy { ConversationRepository(app, scope).also { it.safeModeDefault = { settings.current.safeMode } } }
     val memory by lazy { MemoryRepository(app) }

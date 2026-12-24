@@ -41,6 +41,7 @@ object RequestSecretTool : AgentTool {
         val name = args.str("name")?.trim().orEmpty()
         if (!SecretText.validName(name)) return ToolOutput.error("Invalid name '${name.take(60)}': 2-40 capital letters, digits and _, starting with a letter.")
         val secrets = ctx.graph.secrets
+        if (secrets.isReserved(name)) return ToolOutput.error("$name is provided by Agentr itself: it cannot be asked for, replaced or deleted. See list_secrets.")
         if (args.bool("delete") == true) return delete(ctx, name)
         val existed = secrets.has(name)
         val purpose = args.str("purpose")?.trim().orEmpty()
@@ -67,10 +68,11 @@ private val listSecrets = tool(
     name = "list_secrets",
     title = "Claves guardadas",
     category = ToolCategory.INTERACTION,
-    description = "List the names of the secrets the user has saved (never their values), to use as {{secret:NAME}}.",
+    description = "List the names of the secrets the user has saved (never their values), and those Agentr provides, to use as {{secret:NAME}}.",
 ) {
-    val items = graph.secrets.items.value
-    ok(if (items.isEmpty()) "No secrets saved." else items.joinToString("\n") { s ->
-        "- ${s.name}" + if (s.purpose.isEmpty()) "" else ": ${s.purpose}"
+    val items = graph.secrets.items.value.map { it.name to it.purpose } +
+        graph.secrets.provided.map { it.name to "(provided by Agentr) ${it.purpose}" }
+    ok(if (items.isEmpty()) "No secrets saved." else items.joinToString("\n") { (name, purpose) ->
+        "- $name" + if (purpose.isEmpty()) "" else ": $purpose"
     })
 }

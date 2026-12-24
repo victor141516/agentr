@@ -23,7 +23,13 @@ import java.io.File
  * The user's secrets (API keys, passwords): encrypted at rest, outside the backups, and never shown to the agent or sent
  * to the AI provider. See [SecretText] for how they are used and hidden, and docs/secrets.md.
  */
-class SecretStore(context: Context) {
+class SecretStore(context: Context, private val live: List<Live> = emptyList()) {
+    /**
+     * A secret the app itself provides, with its value of the moment: never stored here, only usable in run_shell.
+     * [available] is false when there is nothing to give (not signed in).
+     */
+    class Live(val name: String, val purpose: String, val available: () -> Boolean, val fetch: suspend () -> String)
+
     @Serializable
     private data class Entry(val name: String, val value: String, val purpose: String = "", val createdAt: Long = 0)
 
@@ -35,7 +41,7 @@ class SecretStore(context: Context) {
     @Volatile private var entries: List<Entry> =
         file.read()?.let { runCatching { AppJson.decodeFromString(ListSerializer(Entry.serializer()), it) }.getOrNull() }.orEmpty()
 
-    /** The app's own credentials handed to a program ([alsoHide]): hidden like the user's secrets, not usable by name. */
+    /** Last value given of each [live] secret, hidden like the user's. */
     @Volatile private var lent: Map<String, String> = emptyMap()
 
     @Volatile private var hider = newHider()
@@ -63,12 +69,22 @@ class SecretStore(context: Context) {
     @Synchronized
     fun remove(name: String) = save(entries.filter { it.name != name })
 
-    /** Also replaces [value] in results and requests from now on; a new value for the same [name] takes its place. */
-    @Synchronized
-    fun alsoHide(name: String, value: String) {
-        if (lent[name] == value) return
-        lent = lent + (name to value)
-        hider = newHider()
+    /** The app's own secrets that can be used now. */
+    val provided: List<Live> get() = live.filter { it.available() }
+
+    /** Names the user cannot take. */
+    fun isReserved(name: String) = live.any { it.name == name }
+
+    /** The current value of a [live] secret, hidden from now on in results and requests. */
+    private suspend fun lend(secret: Live): String {
+        val value = try { secret.fetch() } catch (e: com.agentr.llm.LlmException) { throw ToolException("${secret.name}: ${e.message}") }
+        synchronized(this) {
+            if (lent[secret.name] != value) {
+                lent = lent + (secret.name to value)
+                hider = newHider()
+            }
+        }
+        return value
     }
 
     fun has(name: String) = entries.any { it.name == name }
@@ -77,6 +93,7 @@ class SecretStore(context: Context) {
 
     private fun requireKnown(text: String) {
         val unknown = SecretText.refs(text).filterNot(::has)
+        unknown.firstOrNull(::isReserved)?.let { throw ToolException("$it can only be used in run_shell.") }
         if (unknown.isNotEmpty()) throw ToolException("No secret named ${unknown.joinToString()}. Ask the user for it with request_secret, or see list_secrets.")
     }
 
@@ -105,14 +122,15 @@ class SecretStore(context: Context) {
     /** A shell command with its secrets as environment variables; [exports] goes to the shell's standard input. */
     class ShellCommand(val command: String, val exports: String?)
 
-    fun forShell(command: String): ShellCommand {
+    suspend fun forShell(command: String): ShellCommand {
         val names = SecretText.refs(command)
         if (names.isEmpty()) return ShellCommand(command, null)
-        requireKnown(command)
+        requireKnown(names.filterNot(::isReserved).joinToString("") { SecretText.ref(it) })
         val ready = SecretText.shellCommand(command) ?: throw ToolException(
             "A secret cannot be used inside or after a here-document (<<). Use printf, or write_file with the reference in its content.",
         )
-        return ShellCommand(ready, SecretText.shellExports(names.associateWith { value(it).orEmpty() }))
+        val values = names.associateWith { n -> live.firstOrNull { it.name == n }?.let { lend(it) } ?: value(n).orEmpty() }
+        return ShellCommand(ready, SecretText.shellExports(values))
     }
 
     // ---- Hiding ------------------------------------------------------------------------------------------------

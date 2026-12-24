@@ -627,6 +627,9 @@ class AuthManager(private val graph: AppGraph) {
             }
         }
 
+    /** The Claude account's access token, renewed when close to expiry (never the refresh token). */
+    suspend fun claudeAccessToken(): String = validTokens(AuthMethod.CLAUDE_OAUTH, force = false).accessToken
+
     private fun notConfigured(m: AuthMethod) = LlmException("${m.label}: no configurado. Ve a Ajustes › Cuenta.", unauthorized = true)
 
     private suspend fun validTokens(method: AuthMethod, force: Boolean): OAuthTokens {
