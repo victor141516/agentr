@@ -156,6 +156,8 @@ data class Routine(
     val enabled: Boolean = true,
     val lastRunAt: Long? = null,
     val lastConversationId: String? = null,
+    /** Conversation whose agent scheduled it (schedule_task); null when the user created it in the settings. */
+    val conversationId: String? = null,
     /** Post a notification with the final answer. */
     val notify: Boolean = true,
 )

@@ -2,6 +2,10 @@ package com.agentr.ui.settings
 
 import com.agentr.ui.glass.AppSwitch
 import com.agentr.ui.glass.AppAlertDialog
+import com.agentr.ui.glass.AppModalBottomSheet
+import com.agentr.agent.ConversationRoutines
+import com.agentr.core.model.Conversation
+import androidx.compose.foundation.layout.navigationBarsPadding
 import android.content.Intent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -203,6 +207,61 @@ internal fun RoutinesScreen(onBack: () -> Unit) {
     }
 }
 
+/** The scheduled tasks of one conversation, opened from its menu: same cards and editor as the settings page. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ConversationRoutinesSheet(conversation: Conversation, onRunNow: (Routine) -> Unit, onDismiss: () -> Unit) {
+    val graph = rememberGraph()
+    val all by remember(graph) { graph.routines.items }.collectAsStateWithLifecycle()
+    val routines = ConversationRoutines.of(conversation, all)
+    var editorId by rememberSaveable { mutableStateOf<String?>(null) }
+    var deleteId by rememberSaveable { mutableStateOf<String?>(null) }
+
+    fun save(routine: Routine) {
+        graph.scope.launch(Dispatchers.IO) { graph.routineScheduler.save(routine) }
+    }
+
+    AppModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 16.dp)) {
+            Text(
+                "Tareas programadas",
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+            )
+            if (routines.isEmpty()) EmptyState(
+                icon = Icons.Outlined.Schedule,
+                title = "Sin tareas programadas",
+                text = "Pídele al agente que programe algo en esta conversación («mañana a las 8 dime el tiempo»).",
+            )
+            routines.forEach { routine ->
+                RoutineCard(
+                    routine = routine,
+                    nextRun = graph.routineScheduler.nextRun(routine),
+                    onToggle = { save(routine.copy(enabled = it)) },
+                    onEdit = { editorId = routine.id },
+                    onDelete = { deleteId = routine.id },
+                    onRunNow = { onRunNow(routine) },
+                )
+            }
+        }
+    }
+
+    editorId?.let { id -> routines.firstOrNull { it.id == id } }?.let { routine ->
+        RoutineEditor(initial = routine, onDismiss = { editorId = null }) { edited ->
+            editorId = null
+            save(edited)
+        }
+    }
+    deleteId?.let { id -> routines.firstOrNull { it.id == id } }?.let { routine ->
+        ConfirmDialog(
+            title = "Eliminar tarea",
+            text = "Se eliminará «${routine.name}» y dejará de ejecutarse.",
+            confirmLabel = "Eliminar",
+            onDismiss = { deleteId = null },
+        ) { graph.scope.launch(Dispatchers.IO) { graph.routineScheduler.delete(routine.id) } }
+    }
+}
+
 @Composable
 private fun RoutineCard(
     routine: Routine,
@@ -229,13 +288,17 @@ private fun RoutineCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                AppSwitch(checked = routine.enabled, onCheckedChange = onToggle, modifier = Modifier.padding(horizontal = 8.dp))
+                // Nothing to switch on or off once a one-time task has run.
+                if (!ConversationRoutines.finished(routine)) {
+                    AppSwitch(checked = routine.enabled, onCheckedChange = onToggle, modifier = Modifier.padding(horizontal = 8.dp))
+                }
             }
             Spacer(Modifier.size(8.dp))
             DetailLine(Icons.Outlined.Schedule, routine.scheduleDescription())
             DetailLine(
                 Icons.Outlined.Update,
                 when {
+                    ConversationRoutines.finished(routine) -> "Ya ejecutada"
                     !routine.enabled -> "Desactivada"
                     nextRun != null -> "Próxima: ${formatDateTime(nextRun)}"
                     else -> "Sin ejecuciones pendientes"

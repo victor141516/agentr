@@ -58,6 +58,8 @@ fun ConversationCard(
     conversation: Conversation,
     preview: String,
     run: LiveRun?,
+    /** It has a scheduled task still waiting to run. */
+    scheduled: Boolean,
     now: Long,
     onOpen: () -> Unit,
     onRename: () -> Unit,
@@ -107,10 +109,10 @@ fun ConversationCard(
                         )
                         Spacer(Modifier.width(4.dp))
                     }
-                    if (conversation.routineId != null) {
+                    if (scheduled) {
                         Icon(
                             Icons.Rounded.Schedule,
-                            contentDescription = "Creada por una rutina",
+                            contentDescription = "Tiene tareas programadas pendientes",
                             tint = MaterialTheme.colorScheme.tertiary,
                             modifier = Modifier.size(16.dp),
                         )

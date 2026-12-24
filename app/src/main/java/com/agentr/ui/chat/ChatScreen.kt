@@ -60,7 +60,7 @@ import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
@@ -185,6 +185,7 @@ fun ChatScreen(
     var dialog by remember { mutableStateOf<ChatDialog?>(null) }
     var menuOpen by remember { mutableStateOf(false) }
     var modelSheet by rememberSaveable { mutableStateOf(false) }
+    var routinesSheet by rememberSaveable { mutableStateOf(false) }
     var viewerImage by remember { mutableStateOf<Any?>(null) }
 
     LaunchedEffect(conversation == null) {
@@ -423,19 +424,22 @@ fun ChatScreen(
                             tint = if (inConversation) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Unspecified,
                         )
                     }
-                    AppIconButton(onClick = { modelSheet = true }) {
-                        Icon(Icons.Rounded.Tune, contentDescription = "Modelo y razonamiento")
-                    }
                     Box {
                         AppIconButton(onClick = { menuOpen = true }) {
                             Icon(Icons.Rounded.MoreVert, contentDescription = "Más opciones")
                         }
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                             DropdownMenuItem(
-                                text = { Text("Regenerar respuesta") },
-                                leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
-                                enabled = !running && c.messages.any { it.role == MessageRole.USER },
-                                onClick = { menuOpen = false; regenerate() },
+                                text = { Text("Modelo y razonamiento") },
+                                leadingIcon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
+                                onClick = { menuOpen = false; modelSheet = true },
+                            )
+                            val routines by graph.routines.items.collectAsStateWithLifecycle()
+                            val waiting = com.agentr.agent.ConversationRoutines.of(c, routines).count { graph.routineScheduler.nextRun(it) != null }
+                            DropdownMenuItem(
+                                text = { Text("Tareas programadas" + if (waiting > 0) " ($waiting)" else "") },
+                                leadingIcon = { Icon(Icons.Rounded.Schedule, contentDescription = null) },
+                                onClick = { menuOpen = false; routinesSheet = true },
                             )
                             DropdownMenuItem(
                                 text = { Text("Compactar ahora") },
@@ -580,6 +584,21 @@ fun ChatScreen(
             onConnectAccount = { modelSheet = false; onNavigate("settings/account") },
             onMoreSettings = { modelSheet = false; onNavigate("settings/model") },
             onDismiss = { modelSheet = false },
+        )
+    }
+
+    if (routinesSheet) {
+        com.agentr.ui.settings.ConversationRoutinesSheet(
+            conversation = c,
+            onRunNow = { routine ->
+                routinesSheet = false
+                scope.launch {
+                    val id = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { graph.routineScheduler.runNow(routine.id) }
+                    val r = snackbar.showSnackbar("«${routine.name}» en ejecución", actionLabel = "Abrir")
+                    if (r == SnackbarResult.ActionPerformed) onOpenConversation(id)
+                }
+            },
+            onDismiss = { routinesSheet = false },
         )
     }
 

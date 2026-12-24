@@ -152,6 +152,11 @@ fun HomeScreen(
         }
     }
 
+    val routines by graph.routines.items.collectAsStateWithLifecycle()
+    // Also by the clock: a one-time task stops waiting when its time comes.
+    val scheduled = remember(routines, now) {
+        com.agentr.agent.ConversationRoutines.waiting(routines, graph.routineScheduler::nextRun)
+    }
     val previews = remember(conversations) { conversations.associate { it.id to previewOf(graph, it) } }
     val visible = remember(conversations, query, hidden.toList()) {
         val q = normalize(query.trim())
@@ -265,6 +270,7 @@ fun HomeScreen(
                             conversation = c,
                             preview = previews[c.id].orEmpty(),
                             run = runs[c.id],
+                            scheduled = c.id in scheduled,
                             now = now,
                             onOpen = { onOpenConversation(c.id) },
                             onRename = { dialog = HomeDialog.Rename(c) },

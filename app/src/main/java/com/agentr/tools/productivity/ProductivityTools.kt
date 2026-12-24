@@ -322,6 +322,7 @@ private val scheduleTask = tool(
         name = args.reqStr("name"),
         prompt = args.reqStr("prompt"),
         notify = args.bool("notify") ?: true,
+        conversationId = conversationId,
     )
     val routine = when (val kind = args.reqStr("kind")) {
         "once" -> {
