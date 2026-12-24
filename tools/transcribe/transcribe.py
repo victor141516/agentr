@@ -273,7 +273,7 @@ def main():
     p.add_argument("-o", "--output", help="write the text to this file instead of stdout")
     p.add_argument("-t", "--timestamps", action="store_true", help="one line per piece, starting with its time")
     p.add_argument("--piece", type=float, default=60, help=argparse.SUPPRESS)
-    p.add_argument("--speed", type=float, default=4, help=argparse.SUPPRESS)
+    p.add_argument("--speed", type=float, default=8, help=argparse.SUPPRESS)
     p.add_argument("--jobs", type=int, default=3, help=argparse.SUPPRESS)
     p.add_argument("--tail", type=float, default=15, help=argparse.SUPPRESS)
     p.add_argument("--debug", action="store_true", help=argparse.SUPPRESS)
@@ -304,6 +304,8 @@ def main():
     else:
         text = " ".join(t for r in results for _, t in r)
     log(f"Done in {time.time() - began:.0f} s")
+    if not text:
+        log("No speech recognised (silence, or another language: see -l)")
     if a.output:
         with open(a.output, "w", encoding="utf-8") as f:
             f.write(text + "\n")

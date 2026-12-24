@@ -10,6 +10,8 @@ For Agentr's agents, in `run_shell`: it transcribes with Claude Code's dictation
 - `tools/transcribe/transcribe.sh`: the launcher into Alpine. `/data/local/tmp/transcribe` is a copy: after changing it, copy it again.
 - `tools/transcribe/transcribe.py`, run straight from the repository: ffmpeg decodes any audio or video to 16 kHz mono; it is cut at pauses into pieces of about a minute, sent over several connections at once, faster than real time. Same WebSocket protocol as `voice/CloudDictation`: change both together.
 
+Audio is sent at 8 times its speed per connection, three connections at once. Measured on a 13-minute call (24-dic-2026): 79 s at 4x, 45 s at 8x, 35 s at 16x; 4x and 8x gave the same text and 16x the same number of words.
+
 ## Limits
 
 - While the program runs, other processes of the ADB shell (apps granted Shizuku) could read the token from its environment.
