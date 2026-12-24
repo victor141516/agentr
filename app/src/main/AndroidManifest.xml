@@ -205,6 +205,12 @@
             android:multiprocess="false"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
+        <!-- For command-line programs on the phone (docs/transcribe.md): it only answers the ADB shell and root. -->
+        <provider
+            android:name=".device.ShellBridge"
+            android:authorities="${applicationId}.shell"
+            android:exported="true" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"

@@ -35,12 +35,15 @@ class SecretStore(context: Context) {
     @Volatile private var entries: List<Entry> =
         file.read()?.let { runCatching { AppJson.decodeFromString(ListSerializer(Entry.serializer()), it) }.getOrNull() }.orEmpty()
 
+    /** The app's own credentials handed to a program ([alsoHide]): hidden like the user's secrets, not usable by name. */
+    @Volatile private var lent: Map<String, String> = emptyMap()
+
     @Volatile private var hider = newHider()
     private val state = MutableStateFlow(infos())
 
     val items: StateFlow<List<Info>> = state.asStateFlow()
 
-    private fun newHider() = SecretText.Hider(entries.associate { it.name to it.value })
+    private fun newHider() = SecretText.Hider(lent + entries.associate { it.name to it.value })
     private fun infos() = entries.map { Info(it.name, it.purpose, it.createdAt, it.value.length >= SecretText.MIN_HIDDEN) }
 
     @Synchronized
@@ -59,6 +62,14 @@ class SecretStore(context: Context) {
 
     @Synchronized
     fun remove(name: String) = save(entries.filter { it.name != name })
+
+    /** Also replaces [value] in results and requests from now on; a new value for the same [name] takes its place. */
+    @Synchronized
+    fun alsoHide(name: String, value: String) {
+        if (lent[name] == value) return
+        lent = lent + (name to value)
+        hider = newHider()
+    }
 
     fun has(name: String) = entries.any { it.name == name }
 
