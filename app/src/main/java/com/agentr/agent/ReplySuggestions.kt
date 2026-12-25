@@ -20,8 +20,8 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * A suggested next message for the user, written by the conversation's own model (with the lowest reasoning it
- * allows) when a run ends with an answer. The chat shows it as the composer's placeholder; a double tap on the empty
- * box writes it in, and the user sends it as usual. A suggestion belongs to the answer it was made for: any newer
+ * allows) when a run ends with an answer. The chat shows it as the composer's placeholder; a swipe to the right or a
+ * double tap on the empty box writes it in, and the user sends it as usual. A suggestion belongs to the answer it was made for: any newer
  * message in the conversation makes it stale.
  */
 class ReplySuggestions(private val graph: AppGraph) {

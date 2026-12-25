@@ -90,6 +90,20 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.material.icons.rounded.Headset
 import androidx.compose.ui.text.TextRange
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.unit.sp
 
 @Composable
 fun Composer(
@@ -118,7 +132,7 @@ fun Composer(
     conversation: ConversationMode.State? = null,
     onEndConversation: () -> Unit = {},
     onInterruptConversation: () -> Unit = {},
-    /** AI-suggested next message: shown as the empty box's placeholder; a double tap on the box writes it in. */
+    /** AI-suggested next message: the empty box's placeholder; a swipe to the right or a double tap on the box writes it in. */
     suggestion: String? = null,
     /** The agent's task list: shown at the top of the box, above a divider; unfolding it makes the box grow. */
     todo: List<com.agentr.core.model.TodoItem> = emptyList(),
@@ -163,18 +177,22 @@ fun Composer(
                         Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = "Adjuntar imágenes")
                     }
                 }
+                val offered = suggestion?.takeIf { dictation == null && conversation == null && !running && value.text.isEmpty() }
+                val acceptOffered = { offered?.let { onValueChange(TextFieldValue(it, TextRange(it.length))) } ?: Unit }
                 Box(
                     contentAlignment = Alignment.CenterStart,
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp)
+                        .acceptSuggestionOnSwipe(enabled = offered != null, onAccept = acceptOffered)
                         .padding(horizontal = 4.dp, vertical = 12.dp),
                 ) {
                     val phase = dictation?.phase?.collectAsStateWithLifecycle()?.value
                     // Conversation mode: what the user is saying right now, in any phase.
                     val listeningText = conversation?.heard.orEmpty()
                     val shown = if (conversation != null) TextFieldValue(listeningText, TextRange(listeningText.length)) else value
-                    if (shown.text.isEmpty()) {
+                    if (offered != null) SuggestionPlaceholder(offered)
+                    else if (shown.text.isEmpty()) {
                         Text(
                             text = when {
                                 conversation?.phase == ConversationMode.Phase.LISTENING -> "Te escucho…"
@@ -184,7 +202,6 @@ fun Composer(
                                 phase == CloudDictation.Phase.LISTENING -> "Te escucho…"
                                 phase == CloudDictation.Phase.TRANSCRIBING -> "Transcribiendo…"
                                 running -> "El agente está trabajando…"
-                                suggestion != null && dictation == null -> suggestion
                                 else -> "Pide algo a Agentr…"
                             },
                             style = MaterialTheme.typography.bodyLarge,
@@ -208,12 +225,13 @@ fun Composer(
                         keyboardActions = KeyboardActions(onSend = { if (canSend && !running) onSend() }),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .acceptSuggestionOnDoubleTap(
-                                enabled = suggestion != null && dictation == null && value.text.isEmpty(),
-                            ) { suggestion?.let { onValueChange(TextFieldValue(it, TextRange(it.length))) } }
+                            .acceptSuggestionOnDoubleTap(enabled = offered != null, onAccept = acceptOffered)
                             .semantics {
                                 contentDescription = "Mensaje"
-                                if (suggestion != null && value.text.isEmpty()) stateDescription = "Sugerencia: $suggestion. Toca dos veces para escribirla."
+                                if (offered != null) {
+                                    stateDescription = "Sugerencia: $offered"
+                                    customActions = listOf(CustomAccessibilityAction("Escribir la sugerencia") { acceptOffered(); true })
+                                }
                             }
                             .onPreviewKeyEvent { event ->
                                 if (sendWithEnter && event.key == Key.Enter && !event.isShiftPressed) {
@@ -279,6 +297,81 @@ fun Composer(
         }
     }
 }
+
+/** The suggested message as a placeholder, ending in the hint that a swipe to the right writes it. */
+@Composable
+private fun SuggestionPlaceholder(text: String) {
+    val color = MaterialTheme.colorScheme.onSurfaceVariant
+    Text(
+        buildAnnotatedString {
+            append(text)
+            // Non-breaking space: the hint never starts a line on its own.
+            append("\u00A0\u00A0")
+            appendInlineContent("swipe", " ")
+        },
+        inlineContent = mapOf(
+            "swipe" to InlineTextContent(Placeholder(25.sp, 15.sp, PlaceholderVerticalAlign.TextCenter)) {
+                Icon(SwipeRightPill, contentDescription = null, tint = color.copy(alpha = 0.7f), modifier = Modifier.fillMaxSize())
+            },
+        ),
+        style = MaterialTheme.typography.bodyLarge,
+        color = color,
+    )
+}
+
+/** A filled pill with an arrow to the right cut out of it. */
+private val SwipeRightPill: ImageVector by lazy {
+    ImageVector.Builder(name = "SwipeRightPill", defaultWidth = 30.dp, defaultHeight = 18.dp, viewportWidth = 30f, viewportHeight = 18f)
+        .addPath(
+            pathData = addPathNodes(
+                "M9,0 H21 A9,9 0 0 1 21,18 H9 A9,9 0 0 1 9,0 Z " +
+                    "M8.6,8 H17.8 L14.5,4.7 L15.8,3.4 L21.4,9 L15.8,14.6 L14.5,13.3 L17.8,10 H8.6 Z",
+            ),
+            pathFillType = PathFillType.EvenOdd,
+            fill = SolidColor(Color.Black),
+        )
+        .build()
+}
+
+/**
+ * A swipe to the right anywhere on the box calls [onAccept] once it is long enough. From the moment it is clearly
+ * horizontal the box keeps the gesture, so the field does not take the focus nor open the keyboard.
+ */
+@Composable
+private fun Modifier.acceptSuggestionOnSwipe(enabled: Boolean, onAccept: () -> Unit): Modifier {
+    val accept by rememberUpdatedState(onAccept)
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val graph = androidx.compose.ui.platform.LocalContext.current.graph
+    if (!enabled) return this
+    return pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            var swiping = false
+            while (true) {
+                val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                if (!change.pressed) {
+                    if (swiping) change.consume()
+                    break
+                }
+                val moved = change.position - down.position
+                if (!swiping && moved.getDistance() > viewConfiguration.touchSlop) {
+                    // Vertical, or to the left: not ours.
+                    if (moved.x <= 2 * kotlin.math.abs(moved.y)) break
+                    swiping = true
+                }
+                if (!swiping) continue
+                change.consume()
+                if (moved.x >= SWIPE_TO_ACCEPT.toPx()) {
+                    if (graph.settings.current.haptics) haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm)
+                    accept()
+                    break
+                }
+            }
+        }
+    }
+}
+
+private val SWIPE_TO_ACCEPT = 56.dp
 
 /**
  * Two quick taps on the field call [onAccept]. Watches the touches without consuming them, so the field still gets
