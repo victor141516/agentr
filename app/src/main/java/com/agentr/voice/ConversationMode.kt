@@ -106,7 +106,7 @@ object ConversationMode {
         ConversationService.start(context)
         appContext = context.applicationContext
         AudioRoute.enterCall(context.applicationContext)
-        AmbientMusic.start(graph.scope)
+        AmbientMusic.start(graph)
         val session = VoiceInput.startContinuous(context.applicationContext, graph, engine)
         mic = session
         job = graph.scope.launch {

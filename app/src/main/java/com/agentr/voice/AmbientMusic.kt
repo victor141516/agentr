@@ -3,8 +3,13 @@ package com.agentr.voice
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
-import kotlinx.coroutines.CoroutineScope
+import com.agentr.AppGraph
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
@@ -15,7 +20,8 @@ import kotlin.math.sin
 
 /**
  * Very quiet music that plays for as long as the conversation mode is on, so the user can tell that it is. It is call
- * audio, like the agent's voice: same output, and the echo canceller removes it from the microphone.
+ * audio, like the agent's voice: same output, and the echo canceller removes it from the microphone. Off by default;
+ * the settings turn it on and set its volume, also while it plays.
  */
 object AmbientMusic {
     const val SAMPLE_RATE = 16_000
@@ -27,11 +33,16 @@ object AmbientMusic {
         listOf(60, 65, 69, 76), // Fmaj7
         listOf(59, 62, 67, 74), // G
     )
-    /** The agent's voice is around 0.3-0.5: this stays well under it. */
-    private const val VOLUME = 0.09f
+    /** Gain at 100 %: the agent's voice is around 0.3-0.5, so the music never covers it. */
+    private const val MAX_GAIN = 0.3f
+    private const val PREVIEW_MS = 4_000L
 
+    private val pcm by lazy { render() }
     private var track: AudioTrack? = null
-    private var wanted = false
+    private var follower: Job? = null
+    private var previewing: Job? = null
+
+    private fun gain(percent: Int) = MAX_GAIN * percent.coerceIn(0, 100) / 100f
 
     /** The loop: slow chords that fade into one another, with no jump from the end to the beginning. */
     fun render(): ShortArray {
@@ -57,20 +68,36 @@ object AmbientMusic {
         return ShortArray(mix.size) { (mix[it] / peak * 0.9 * Short.MAX_VALUE).toInt().toShort() }
     }
 
-    fun start(scope: CoroutineScope) {
-        synchronized(this) { wanted = true }
-        scope.launch(Dispatchers.Default) {
-            val pcm = render()
-            synchronized(this@AmbientMusic) {
-                // The mode may have ended while it was being made.
-                if (wanted && track == null) track = runCatching { play(pcm) }.getOrNull()
+    /** Plays as the settings say until [stop]. */
+    @Synchronized
+    fun start(graph: AppGraph) {
+        stop()
+        previewing?.cancel()
+        follower = graph.scope.launch(Dispatchers.Default) {
+            graph.settings.settings.map { if (it.ambientMusic) it.ambientMusicPercent else 0 }.distinctUntilChanged().collect { percent ->
+                if (percent > 0) pcm // made here, outside the lock
+                synchronized(this@AmbientMusic) {
+                    // The mode may have ended while the music was being made.
+                    if (!isActive) return@synchronized
+                    val playing = track
+                    when {
+                        percent == 0 -> release()
+                        playing != null -> playing.setVolume(gain(percent))
+                        else -> track = runCatching { play(AudioAttributes.USAGE_VOICE_COMMUNICATION, gain(percent)) }.getOrNull()
+                    }
+                }
             }
         }
     }
 
     @Synchronized
     fun stop() {
-        wanted = false
+        follower?.cancel()
+        follower = null
+        release()
+    }
+
+    private fun release() {
         track?.let { t ->
             runCatching { t.pause() }
             t.release()
@@ -78,11 +105,35 @@ object AmbientMusic {
         track = null
     }
 
-    private fun play(pcm: ShortArray): AudioTrack {
+    /** A few seconds at [percent], for the settings. During the mode there is no need: the change is heard at once. */
+    @Synchronized
+    fun preview(graph: AppGraph, percent: Int) {
+        previewing?.cancel()
+        if (follower != null) return
+        previewing = graph.scope.launch(Dispatchers.Default) {
+            val t = runCatching { play(AudioAttributes.USAGE_MEDIA, gain(percent)) }.getOrNull() ?: return@launch
+            try {
+                delay(PREVIEW_MS)
+                for (i in 9 downTo 0) {
+                    t.setVolume(gain(percent) * i / 10)
+                    delay(40)
+                }
+            } finally {
+                t.release()
+            }
+        }
+    }
+
+    @Synchronized
+    fun stopPreview() {
+        previewing?.cancel()
+    }
+
+    private fun play(usage: Int, gain: Float): AudioTrack {
         val t = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    .setUsage(usage)
                     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                     .build(),
             )
@@ -92,7 +143,7 @@ object AmbientMusic {
             .build()
         t.write(pcm, 0, pcm.size)
         t.setLoopPoints(0, pcm.size, -1)
-        t.setVolume(VOLUME)
+        t.setVolume(gain)
         t.play()
         return t
     }

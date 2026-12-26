@@ -129,6 +129,10 @@ data class AppSettings(
     val claudeVoice: String = "buttery",
     /** Speech rate in percent (100 = normal). */
     val ttsRatePercent: Int = 100,
+    /** Quiet background music for as long as the conversation mode is on. */
+    val ambientMusic: Boolean = false,
+    /** Its volume, 5-100 (100 is still under the agent's voice). */
+    val ambientMusicPercent: Int = 30,
     /** Read every new answer aloud when the agent finishes (only while the chat is on screen). */
     val ttsAutoRead: Boolean = false,
     /** Interface style: the classic Material look (default) or Liquid Glass (Android 13+). */

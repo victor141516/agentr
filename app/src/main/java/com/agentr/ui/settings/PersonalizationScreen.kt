@@ -112,6 +112,7 @@ internal fun PersonalizationScreen(onBack: () -> Unit, onOpenMemory: () -> Unit)
             }
         }
 
+        conversationModeSection(graph, settings)
         readAloudSection(graph, settings)
     }
 }

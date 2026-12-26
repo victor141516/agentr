@@ -6,6 +6,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material3.ListItem
@@ -20,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.agentr.AppGraph
 import com.agentr.core.settings.AppSettings
+import com.agentr.voice.AmbientMusic
 import com.agentr.voice.ReadAloud
 import com.agentr.voice.TtsVoiceInfo
 import kotlinx.coroutines.launch
@@ -35,6 +37,34 @@ private fun sampleFor(language: String) = when (language) {
     "pt" -> "Olá. É assim que o Agentr vai ler as respostas em voz alta."
     "ca" -> "Hola. Així sonaran les respostes de l'Agentr quan les llegeixi en veu alta."
     else -> SAMPLE
+}
+
+internal fun LazyListScope.conversationModeSection(graph: AppGraph, settings: AppSettings) {
+    sectionHeader("Modo conversación")
+    item(key = "ambient_music") {
+        SettingsSwitch(
+            icon = Icons.Outlined.MusicNote,
+            title = "Música de fondo",
+            summary = "Suena muy bajita mientras el modo está activo, para que sepas que sigue escuchando",
+            checked = settings.ambientMusic,
+        ) { on ->
+            graph.updateSettings { it.copy(ambientMusic = on) }
+            if (on) AmbientMusic.preview(graph, settings.ambientMusicPercent) else AmbientMusic.stopPreview()
+        }
+    }
+    if (settings.ambientMusic) item(key = "ambient_music_volume") {
+        SettingsSlider(
+            icon = Icons.AutoMirrored.Outlined.VolumeUp,
+            title = "Volumen de la música",
+            value = settings.ambientMusicPercent,
+            range = 5..100,
+            step = 5,
+            label = { "${it}%" },
+        ) { v ->
+            graph.updateSettings { it.copy(ambientMusicPercent = v) }
+            AmbientMusic.preview(graph, v)
+        }
+    }
 }
 
 internal fun LazyListScope.readAloudSection(graph: AppGraph, settings: AppSettings) {
