@@ -104,6 +104,17 @@ internal fun LazyListScope.readAloudSection(graph: AppGraph, settings: AppSettin
         }
     }
     if (settings.ttsProvider == com.agentr.core.settings.TtsProvider.CLAUDE) {
+        item(key = "claude_language") {
+            com.agentr.voice.ClaudeTts.LANGUAGES.forEach { (code, label) ->
+                SettingsRadio(
+                    title = "Idioma: ${label.lowercase()}",
+                    summary = if (code.isEmpty()) "Claude lo deduce de cada texto. En frases cortas puede equivocarse y poner acento inglés."
+                    else "Siempre con acento español",
+                    selected = settings.claudeVoiceLanguage == code,
+                    icon = Icons.Outlined.Language,
+                ) { graph.updateSettings { it.copy(claudeVoiceLanguage = code) } }
+            }
+        }
         item(key = "claude_voices") {
             val context = LocalContext.current
             val scope = rememberCoroutineScope()

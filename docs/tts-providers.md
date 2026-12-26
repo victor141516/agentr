@@ -65,6 +65,7 @@ Sacado de la app de Android `com.anthropic.claude` (jadx de `classes3/6/7.dex`) 
 
 - **URL**: `wss://api.anthropic.com/api/ws/text_to_speech/text_stream?voice=<voz>`. Cabeceras como el dictado (`Authorization: Bearer …`, `User-Agent: claude-cli/…`, `x-app: cli`). La app también manda `x-organization-uuid`; no hace falta.
 - **Voces** (`voice=`): `airy`, `glassy`, `rounded` (mujer, ~200-250 Hz) y `buttery`, `mellow` (hombre, ~100 Hz). Sin parámetro o con un nombre desconocido: una masculina por defecto. `voice_id=` en la URL no hace nada (es el nombre del campo de analítica).
+- **Idioma** (`language=es` en la URL; 26-dic-2026, probado): la app 1.261224.19 lo añade con el idioma elegido para la voz. Sin él, el servicio lo deduce de cada texto y falla en los cortos: «15, 27, 348.» dura 2,6-2,8 s sin parámetro, igual que con `en`, y 3,2-3,5 s con `es`. No valida el código (`xx` no da error). `ClaudeTts` lo manda siempre, salvo en «Automático». La app también manda `output_format`, `tts_speed`, `speech_checkpoints`, `resume_token` y `speech_timing`; sin probar.
 - **Cliente → servidor** (JSON de texto, discriminador `type`):
   - `{"type":"text_chunk","text":"…"}` (opcional `reply_opening`, sin probar). Se puede mandar en trozos según llega el texto.
   - `{"type":"set_playback_speed","speed":1.5}` en cualquier momento: el servidor genera el audio más rápido o lento (1,5 → 0,68× de duración; 0,7 → 1,48×).

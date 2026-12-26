@@ -100,12 +100,12 @@ object ReadAloud {
         context: Context, key: String, markdown: String, voiceName: String, ratePercent: Int,
         preview: Boolean = false, language: Locale? = null,
     ): Boolean {
-        // Claude's voice when chosen and signed in (it reads any language by itself); Android otherwise or on failure.
+        // Claude's voice when chosen and signed in; Android otherwise or on failure.
         claude(context)?.let { (graph, voice) ->
             val text = if (preview) markdown else SpeechText.clean(markdown)
             if (text.isBlank()) return true
             stopAll()
-            if (claudeSpeak(graph, key, voice, ratePercent) { it.say(text); it.finish() }) return true
+            if (claudeSpeak(graph, key, voice, ratePercent, language?.language) { it.say(text); it.finish() }) return true
         }
         val engine = engine(context) ?: return false
         val chunks = SpeechText.chunks(if (preview) markdown else SpeechText.clean(markdown))
@@ -163,8 +163,10 @@ object ReadAloud {
     }
 
     /** Opens a Claude reading for [key], runs [feed] on it and keeps [speaking]/[voiceBusy] in step; false if it cannot open. */
-    private suspend fun claudeSpeak(graph: com.agentr.AppGraph, key: String, voice: String, ratePercent: Int, feed: (ClaudeTts.Session) -> Unit): Boolean {
-        val session = ClaudeTts.Session(graph, voice, ratePercent, callAudio)
+    private suspend fun claudeSpeak(
+        graph: com.agentr.AppGraph, key: String, voice: String, ratePercent: Int, language: String? = null, feed: (ClaudeTts.Session) -> Unit,
+    ): Boolean {
+        val session = ClaudeTts.Session(graph, voice, ratePercent, callAudio, language)
         session.onSound = { sounding ->
             if (claudeSession === session) {
                 _voiceBusy.value = sounding

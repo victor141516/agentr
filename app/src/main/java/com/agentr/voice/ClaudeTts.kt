@@ -29,7 +29,8 @@ import java.util.concurrent.TimeUnit
 /**
  * Claude's voice: the Claude app's read-aloud WebSocket (docs/tts-providers.md), with the Claude Code sign-in.
  * Text goes in as it is written (`text_chunk`), 16 kHz PCM16 comes back and plays on an AudioTrack, as call audio in
- * the conversation mode so the echo canceller removes it. It reads any language: the text decides.
+ * the conversation mode so the echo canceller removes it. It reads any language: the one in the
+ * settings, or the one it guesses from the text when there is none.
  */
 object ClaudeTts {
     data class VoiceOption(val id: String, val label: String)
@@ -48,10 +49,20 @@ object ClaudeTts {
     /** True when the Claude account is signed in (the voice needs it). */
     fun available(graph: AppGraph) = graph.auth.state.value.claude != null
 
+    /** Languages offered in the settings: code to label. */
+    val LANGUAGES = listOf("es" to "Español", "" to "Automático")
+
+    /** [language] overrides the one in the settings. */
+    private fun url(graph: AppGraph, voice: String, language: String?): String {
+        val s = graph.settings.current
+        val lang = language ?: s.claudeVoiceLanguage
+        return Endpoints(s).claudeTextToSpeech + "?voice=" + voice + if (lang.isEmpty()) "" else "&language=$lang"
+    }
+
     /** The whole of [text] as 16 kHz mono PCM16 (no playback), for the web remote; null on failure. */
     suspend fun synthesize(graph: AppGraph, text: String, voice: String, ratePercent: Int): ByteArray? {
         val auth = runCatching { graph.auth.headers(AuthMethod.CLAUDE_OAUTH) }.getOrElse { return null }
-        val req = Request.Builder().url(Endpoints(graph.settings.current).claudeTextToSpeech + "?voice=" + voice)
+        val req = Request.Builder().url(url(graph, voice, null))
             .apply { auth.forEach { (k, v) -> if (k in HEADERS) header(k, v) } }.build()
         val out = java.io.ByteArrayOutputStream()
         val done = CompletableDeferred<Boolean>()
@@ -91,7 +102,10 @@ object ClaudeTts {
      * The service keeps a short text to itself until more text comes or the connection is closed. So each message has its
      * own connection ([Part]), closed as soon as the message is complete, and the player goes through them in order.
      */
-    class Session(private val graph: AppGraph, private val voice: String, private val ratePercent: Int, private val callAudio: Boolean) {
+    class Session(
+        private val graph: AppGraph, private val voice: String, private val ratePercent: Int, private val callAudio: Boolean,
+        private val language: String? = null,
+    ) {
         val done = CompletableDeferred<Boolean>()
         /** The voice started (true) or went silent with the reading still open (false). */
         @Volatile var onSound: ((Boolean) -> Unit)? = null
@@ -133,8 +147,7 @@ object ClaudeTts {
         private suspend fun connect(): Part? {
             val auth = runCatching { graph.auth.headers(AuthMethod.CLAUDE_OAUTH) }.getOrElse { return null }
             if (stopped) return null
-            val url = Endpoints(graph.settings.current).claudeTextToSpeech + "?voice=" + voice
-            val req = Request.Builder().url(url).apply { auth.forEach { (k, v) -> if (k in HEADERS) header(k, v) } }.build()
+            val req = Request.Builder().url(url(graph, voice, language)).apply { auth.forEach { (k, v) -> if (k in HEADERS) header(k, v) } }.build()
             val client = graph.http.newBuilder().readTimeout(0, TimeUnit.MILLISECONDS).build()
             val part = Part()
             live += part

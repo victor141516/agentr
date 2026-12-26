@@ -127,6 +127,8 @@ data class AppSettings(
     val ttsProvider: TtsProvider = TtsProvider.ANDROID,
     /** Claude voice: airy, buttery, glassy, mellow or rounded. */
     val claudeVoice: String = "buttery",
+    /** Language Claude's voice reads in ("es"); empty = the service guesses it from each text, and gets short ones wrong. */
+    val claudeVoiceLanguage: String = "es",
     /** Speech rate in percent (100 = normal). */
     val ttsRatePercent: Int = 100,
     /** Quiet background music for as long as the conversation mode is on. */

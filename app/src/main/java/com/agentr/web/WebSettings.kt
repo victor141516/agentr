@@ -106,6 +106,8 @@ class WebSettings(private val context: Context, private val graph: AppGraph) {
                 choice<com.agentr.core.settings.TtsProvider>("ttsProvider", "Proveedor de voz", "La voz de Claude necesita la cuenta de Claude y conexión; si falla, se usa la de Android.", { it.label }, { it.ttsProvider }, { copy(ttsProvider = it) }),
                 Field("claudeVoice", "Voz de Claude", null, "select", { JsonPrimitive(it.claudeVoice) }, { s, v -> s.copy(claudeVoice = v.str()) },
                     options = { com.agentr.voice.ClaudeTts.VOICES.map { it.id to it.label } }),
+                Field("claudeVoiceLanguage", "Idioma de la voz de Claude", null, "select", { JsonPrimitive(it.claudeVoiceLanguage) }, { s, v -> s.copy(claudeVoiceLanguage = v.str()) },
+                    options = { com.agentr.voice.ClaudeTts.LANGUAGES }),
                 Field("ttsVoice", "Voz de Android", null, "select", { JsonPrimitive(it.ttsVoice) }, { s, v -> s.copy(ttsVoice = v.str()) },
                     options = { listOf("" to "Predeterminada") + runBlocking { ReadAloud.voices(context) }.map { it.name to "${it.languageLabel} · ${it.label}" } }),
                 int("ttsRatePercent", "Velocidad de lectura (%)", null, 50, 250, { it.ttsRatePercent }, { copy(ttsRatePercent = it) }),
