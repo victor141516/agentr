@@ -165,7 +165,12 @@ object ReadAloud {
     /** Opens a Claude reading for [key], runs [feed] on it and keeps [speaking]/[voiceBusy] in step; false if it cannot open. */
     private suspend fun claudeSpeak(graph: com.agentr.AppGraph, key: String, voice: String, ratePercent: Int, feed: (ClaudeTts.Session) -> Unit): Boolean {
         val session = ClaudeTts.Session(graph, voice, ratePercent, callAudio)
-        session.onFirstAudio = { _voiceBusy.value = true; VoiceTrace.mark("tts_playing", "Claude") }
+        session.onSound = { sounding ->
+            if (claudeSession === session) {
+                _voiceBusy.value = sounding
+                VoiceTrace.mark(if (sounding) "tts_playing" else "tts_silent", "Claude")
+            }
+        }
         _speaking.value = key
         claudeSession = session
         if (!session.open()) {
@@ -229,6 +234,19 @@ object ReadAloud {
             VoiceTrace.mark("tts_queue", "$id: ${chunk.take(60)}")
             engine.speak(chunk, TextToSpeech.QUEUE_ADD, Bundle(), id)
         }
+    }
+
+    /** A new message of [key] is being written: gets the voice ready for it. */
+    fun prepare(key: String) {
+        if (stream?.key == key) claudeSession?.warm()
+    }
+
+    /**
+     * The message queued so far with [say] is complete, though more can follow: read it to its end now. Claude's voice
+     * holds back a short text until it knows that nothing else comes; Android's reads each piece at once.
+     */
+    fun flush(key: String) {
+        if (stream?.key == key) claudeSession?.flush()
     }
 
     /** Nothing more for [key]: [speaking] clears when the voice finishes what is queued. */

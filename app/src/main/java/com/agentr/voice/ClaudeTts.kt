@@ -7,7 +7,14 @@ import com.agentr.AppGraph
 import com.agentr.core.settings.AuthMethod
 import com.agentr.llm.Endpoints
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ChannelResult
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.onTimeout
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
@@ -77,62 +84,127 @@ object ClaudeTts {
     }
 
     /**
-     * One reading: open it with [open], feed text with [say], close with [finish]; [stop] cuts it. [done] completes
-     * when the last audio has played (true) or the reading failed or was stopped (false).
+     * One reading, made of one or more messages: open it with [open], feed text with [say], mark the end of each message
+     * with [flush] and the end of the reading with [finish]; [stop] cuts it. [done] completes when the last audio has
+     * played (true) or it was cut or failed (false).
+     *
+     * The service keeps a short text to itself until more text comes or the connection is closed. So each message has its
+     * own connection ([Part]), closed as soon as the message is complete, and the player goes through them in order.
      */
     class Session(private val graph: AppGraph, private val voice: String, private val ratePercent: Int, private val callAudio: Boolean) {
         val done = CompletableDeferred<Boolean>()
-        /** Called once, when the first audio starts playing. */
-        var onFirstAudio: (() -> Unit)? = null
-        private var ws: WebSocket? = null
-        private var track: AudioTrack? = null
-        private val audio = Channel<ByteArray>(Channel.UNLIMITED)
+        /** The voice started (true) or went silent with the reading still open (false). */
+        @Volatile var onSound: ((Boolean) -> Unit)? = null
+
+        /** One connection and the audio it returns. */
+        private class Part {
+            val opened = CompletableDeferred<Boolean>()
+            val audio = Channel<ByteArray>(Channel.UNLIMITED)
+            @Volatile var ws: WebSocket? = null
+            @Volatile var ended = false
+            fun end(cause: Throwable? = null) { ended = true; audio.close(cause) }
+        }
+
+        private sealed interface Command {
+            data class Say(val text: String) : Command
+            data object Warm : Command
+            data object Flush : Command
+        }
+
+        private val commands = Channel<Command>(Channel.UNLIMITED)
+        private val parts = Channel<Part>(Channel.UNLIMITED)
+        /** The part that takes the text; only the sender touches it once the session is open. */
+        @Volatile private var current: Part? = null
+        private val live = java.util.concurrent.CopyOnWriteArrayList<Part>()
         @Volatile private var stopped = false
-        @Volatile private var opened = CompletableDeferred<Boolean>()
+        private var track: AudioTrack? = null
         private var player: Thread? = null
+        private var sender: Job? = null
 
         suspend fun open(): Boolean {
-            val auth = runCatching { graph.auth.headers(AuthMethod.CLAUDE_OAUTH) }.getOrElse { return false }
-            val url = Endpoints(graph.settings.current).claudeTextToSpeech + "?voice=" + voice
-            val req = Request.Builder().url(url).apply { auth.forEach { (k, v) -> if (k in HEADERS) header(k, v) } }.build()
-            val client = graph.http.newBuilder().readTimeout(0, TimeUnit.MILLISECONDS).build()
-            ws = client.newWebSocket(req, object : WebSocketListener() {
-                override fun onOpen(webSocket: WebSocket, response: Response) {
-                    val speed = ratePercent.coerceIn(50, 250) / 100.0
-                    if (speed != 1.0) webSocket.send("""{"type":"set_playback_speed","speed":$speed}""")
-                    opened.complete(true)
-                }
-                override fun onMessage(webSocket: WebSocket, bytes: ByteString) { audio.trySend(bytes.toByteArray()) }
-                override fun onMessage(webSocket: WebSocket, text: String) {
-                    val type = runCatching { com.agentr.core.AppJson.parseToJsonElement(text).jsonObject["type"]?.jsonPrimitive?.content }.getOrNull()
-                    when (type) {
-                        "SpeechComplete" -> audio.close()
-                        "SpeechError", "error" -> { VoiceTrace.raw("CLAUDE TTS $text"); audio.close(IllegalStateException(text)) }
-                    }
-                }
-                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { audio.close() }
-                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    VoiceTrace.raw("CLAUDE TTS FAIL ${t.message} ${response?.code}")
-                    opened.complete(false)
-                    audio.close(t)
-                }
-            })
-            if (!kotlinx.coroutines.withTimeoutOrNull(10_000) { opened.await() }.let { it == true }) { stop(); return false }
+            val first = connect() ?: return false
+            if (withTimeoutOrNull(10_000) { first.opened.await() } != true || stopped) { stop(); return false }
             startPlayer()
+            sender = graph.scope.launch(Dispatchers.IO) { send() }
             return true
         }
 
-        fun say(text: String) {
-            if (stopped || text.isBlank()) return
-            ws?.send(buildJsonObject { put("type", JsonPrimitive("text_chunk")); put("text", JsonPrimitive(text)) }.toString())
+        /** Opens the connection of a new message, whose audio plays after the previous ones; null without a session. */
+        private suspend fun connect(): Part? {
+            val auth = runCatching { graph.auth.headers(AuthMethod.CLAUDE_OAUTH) }.getOrElse { return null }
+            if (stopped) return null
+            val url = Endpoints(graph.settings.current).claudeTextToSpeech + "?voice=" + voice
+            val req = Request.Builder().url(url).apply { auth.forEach { (k, v) -> if (k in HEADERS) header(k, v) } }.build()
+            val client = graph.http.newBuilder().readTimeout(0, TimeUnit.MILLISECONDS).build()
+            val part = Part()
+            live += part
+            part.ws = client.newWebSocket(req, object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) { part.opened.complete(true) }
+                override fun onMessage(webSocket: WebSocket, bytes: ByteString) { part.audio.trySend(bytes.toByteArray()) }
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    val type = runCatching { com.agentr.core.AppJson.parseToJsonElement(text).jsonObject["type"]?.jsonPrimitive?.content }.getOrNull()
+                    when (type) {
+                        "SpeechComplete" -> { part.end(); webSocket.close(1000, null) }
+                        "SpeechError", "error" -> { VoiceTrace.raw("CLAUDE TTS $text"); part.end(IllegalStateException(text)); webSocket.close(1000, null) }
+                    }
+                }
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { part.end(); webSocket.close(1000, null) }
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { part.end(); live -= part }
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    if (!stopped) VoiceTrace.raw("CLAUDE TTS FAIL ${t.message} ${response?.code}")
+                    part.opened.complete(false)
+                    part.end(t)
+                    live -= part
+                }
+            })
+            // OkHttp keeps what is sent before the connection opens, in order.
+            val speed = ratePercent.coerceIn(50, 250) / 100.0
+            if (speed != 1.0) part.ws?.send("""{"type":"set_playback_speed","speed":$speed}""")
+            current = part
+            parts.trySend(part)
+            if (stopped) part.ws?.cancel()
+            return part
         }
 
-        fun finish() { ws?.send("""{ "type": "close_stream" }""") }
+        /** Carries out the commands in order; it ends when [finish] closes them. */
+        private suspend fun send() {
+            for (c in commands) {
+                if (stopped) return
+                when (c) {
+                    is Command.Say -> usable()?.ws?.send(buildJsonObject { put("type", JsonPrimitive("text_chunk")); put("text", JsonPrimitive(c.text)) }.toString())
+                    Command.Warm -> usable()
+                    Command.Flush -> closePart()
+                }
+            }
+            closePart()
+            parts.close()
+        }
+
+        private suspend fun usable(): Part? = current?.takeIf { !it.ended } ?: connect()
+
+        private fun closePart() {
+            current?.ws?.send(CLOSE_STREAM)
+            current = null
+        }
+
+        fun say(text: String) {
+            if (!stopped && text.isNotBlank()) commands.trySend(Command.Say(text))
+        }
+
+        /** A new message is being written: get its connection ready. */
+        fun warm() { commands.trySend(Command.Warm) }
+
+        /** The message is complete: read all of it now. More can follow. */
+        fun flush() { commands.trySend(Command.Flush) }
+
+        fun finish() { commands.close() }
 
         fun stop() {
             stopped = true
-            runCatching { ws?.cancel() }
-            audio.close()
+            commands.close()
+            sender?.cancel()
+            live.forEach { p -> runCatching { p.ws?.cancel() }; p.end() }
+            parts.close()
             runCatching { track?.pause(); track?.flush() }
             player?.interrupt()
             done.complete(false)
@@ -151,33 +223,67 @@ object ClaudeTts {
                 .setBufferSizeInBytes(maxOf(min, SAMPLE_RATE)) // ~0.5 s
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
+            // By default it waits for a full buffer: a very short message would never sound while the reading is open.
+            runCatching { t.setStartThresholdInFrames(SAMPLE_RATE / 8) }
             track = t
             player = Thread {
-                var written = 0L
                 var ok = true
+                val out = Output(t)
                 try {
                     kotlinx.coroutines.runBlocking {
-                        for (chunk in audio) {
-                            if (stopped) break
-                            if (written == 0L) { t.play(); onFirstAudio?.invoke() }
-                            t.write(chunk, 0, chunk.size)
-                            written += chunk.size
+                        while (!stopped) {
+                            val part = out.next(parts) ?: break
+                            while (!stopped) out.write(out.next(part.audio) ?: break)
                         }
                     }
                 } catch (_: Exception) {
                     ok = false
                 }
                 // Let the buffer drain: wait until the head reaches what was written.
-                if (!stopped && written > 0) {
-                    val frames = written / 2
-                    val end = System.currentTimeMillis() + 3_000
-                    while (!stopped && t.playbackHeadPosition < frames && System.currentTimeMillis() < end) Thread.sleep(20)
-                }
+                val end = System.currentTimeMillis() + 3_000
+                runCatching { while (!stopped && !out.drained() && System.currentTimeMillis() < end) Thread.sleep(20) }
                 runCatching { t.stop() }
                 t.release()
-                runCatching { ws?.close(1000, null) }
-                done.complete(ok && !stopped && written > 0)
+                live.forEach { p -> runCatching { p.ws?.close(1000, null) } }
+                done.complete(ok && !stopped && out.written > 0)
             }.apply { name = "claude-tts"; start() }
         }
+
+        /** Plays what arrives and tells when the voice starts and when it goes silent (used by the player thread only). */
+        private inner class Output(private val t: AudioTrack) {
+            var written = 0L
+                private set
+            private var sounding = false
+
+            fun drained() = t.playbackHeadPosition >= written / 2
+
+            fun write(chunk: ByteArray) {
+                if (written == 0L) t.play()
+                if (!sounding) { sounding = true; if (!stopped) onSound?.invoke(true) }
+                t.write(chunk, 0, chunk.size)
+                written += chunk.size
+            }
+
+            /** The next item of [from], or null when it is closed. Meanwhile, notices the voice running out of audio. */
+            suspend fun <T : Any> next(from: Channel<T>): T? {
+                var silentSince = 0L
+                while (sounding) {
+                    val r = select<ChannelResult<T>?> {
+                        from.onReceiveCatching { it }
+                        onTimeout(20) { null }
+                    }
+                    if (r != null) return r.getOrNull()
+                    val now = System.currentTimeMillis()
+                    if (!drained()) silentSince = 0L
+                    else if (silentSince == 0L) silentSince = now
+                    // Not at once: a late chunk is not a silence, and the headphones play with some delay.
+                    else if (now - silentSince >= SILENCE_MS) { sounding = false; if (!stopped) onSound?.invoke(false) }
+                }
+                return from.receiveCatching().getOrNull()
+            }
+        }
     }
+
+    private const val CLOSE_STREAM = """{ "type": "close_stream" }"""
+    private const val SILENCE_MS = 400L
 }

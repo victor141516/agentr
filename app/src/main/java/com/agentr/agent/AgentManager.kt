@@ -455,7 +455,10 @@ class AgentManager(private val graph: AppGraph) {
                     } else executeTool(id, call, settings)
                     com.agentr.voice.VoiceTrace.mark("tool_end", call.name)
                     // Safe mode: what show_to_user gave the user is also spoken in the conversation mode (never sent to the model).
-                    results.lastOrNull()?.shown?.let { s -> _replyEvents.tryEmit(ReplyEvent.Text(id, "\n\n${s.text}\n\n")) }
+                    results.lastOrNull()?.shown?.let { s ->
+                        _replyEvents.tryEmit(ReplyEvent.Text(id, "\n\n${s.text}\n\n"))
+                        _replyEvents.tryEmit(ReplyEvent.StepEnd(id))
+                    }
                     val msg = ChatMessage(toolMessageId, Role.TOOL, results.toList(), System.currentTimeMillis())
                     graph.conversations.update(id) { c ->
                         if (c.messages.any { it.id == toolMessageId }) c.copy(messages = c.messages.map { if (it.id == toolMessageId) msg else it })

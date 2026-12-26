@@ -260,6 +260,19 @@ object ConversationMode {
         var key = "conv-${System.currentTimeMillis()}"
         var started = false
         var interrupted = false
+        // The message being written has already got the voice ready.
+        var prepared = false
+
+        /** Opens the reading, or its next message, as soon as text starts to arrive: connecting takes most of a second. */
+        suspend fun prepareVoice() {
+            if (interrupted || prepared) return
+            prepared = true
+            if (started) { ReadAloud.prepare(key); return }
+            val s = graph.settings.current
+            if (!ReadAloud.beginStream(context, key, s.ttsVoice, s.ttsRatePercent)) { interrupted = true; return }
+            started = true
+            VoiceTrace.mark("tts_request", "streaming")
+        }
 
         suspend fun toVoice(everything: Boolean) {
             if (interrupted) return
@@ -269,12 +282,8 @@ object ConversationMode {
             val piece = text.substring(sent, end)
             sent = end
             if (piece.isBlank()) return
-            if (!started) {
-                val s = graph.settings.current
-                if (!ReadAloud.beginStream(context, key, s.ttsVoice, s.ttsRatePercent)) { interrupted = true; return }
-                started = true
-                VoiceTrace.mark("tts_request", "streaming")
-            }
+            prepareVoice()
+            if (interrupted) return
             // Safe mode: the user hears the boxes' values where the text points to them (the model never gets them).
             ReadAloud.say(key, com.agentr.safety.SafePolicy.renderSlots(piece, marked = false) { id ->
                 graph.safety.boxes.content(conversationId, id)
@@ -292,17 +301,21 @@ object ConversationMode {
                                 text.append(ev.text)
                                 all.append(ev.text)
                                 update { it.copy(reply = all.toString().trim()) }
+                                if (ev.text.isNotBlank()) prepareVoice()
                                 toVoice(everything = false)
                             }
-                            // The response is complete: its last sentence needs nothing after it.
+                            // The message is complete: read it to its end now, while the tools run. The next one queues after it.
                             is AgentManager.ReplyEvent.StepEnd -> {
                                 toVoice(everything = true)
+                                if (prepared && !interrupted) ReadAloud.flush(key)
+                                prepared = false
                                 text.append("\n\n")
                                 all.append("\n\n")
                             }
                             is AgentManager.ReplyEvent.UserMessage -> if (interrupted || (started && ReadAloud.speaking.value != key)) {
                                 interrupted = false
                                 started = false
+                                prepared = false
                                 text.setLength(0)
                                 sent = 0
                                 key = "conv-${System.currentTimeMillis()}"

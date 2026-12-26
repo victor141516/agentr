@@ -72,6 +72,7 @@ Sacado de la app de Android `com.anthropic.claude` (jadx de `classes3/6/7.dex`) 
   - `{"type":"KeepAlive"}` (responde `KeepAliveAck`) para conexiones largas, como el dictado.
 - **Servidor → cliente**: audio binario PCM16 mono a **16 kHz**, en trozos (~100 ms); `{"type":"SpeechCheckpoint","resume_token":…}` (reanudar); `{"type":"SpeechComplete","audio_sent_ms":N}` al final; `{"type":"SpeechError","error_code":…,"limit":…}` (límites de uso); `{"type":"error","error":{"type":…,"details":{"error_code":…}}}`.
 - **Latencia**: primer audio ~0,2-0,3 s tras el primer trozo de texto, y genera más rápido que tiempo real. Con texto en trozos cada 0,7 s el audio va siguiendo al texto: encaja con la lectura frase a frase del modo conversación.
+- **Retiene los textos cortos** (26-dic-2026, probado): con «Buena pregunta, lo busco.» y la conexión abierta no manda audio hasta que llega más texto o `close_stream`; tras cerrar, el audio empieza en ~0,2 s. Ni `flush`, ni `Flush`, ni `reply_opening`, ni saltos de línea lo fuerzan. Por eso `ClaudeTts.Session` usa una conexión por mensaje del agente, cerrada en cuanto el mensaje está completo, y reproduce los audios en orden.
 - **Tamaño**: ~2 900 caracteres de una vez → 176 s de audio sin errores.
 - Sin documentar: Anthropic puede cambiarlo o limitarlo. Una sonda de depuración (`TtsProbeReceiver`, solo build debug) sirvió para probarlo y se ha quitado.
 
