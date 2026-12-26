@@ -14,6 +14,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -134,6 +135,8 @@ object VoiceInput {
 
     /**
      * Always-on listening for the conversation mode. Records with echo cancellation, since the phone may be speaking.
+     * The microphone is opened once and stays open until the session ends; only the transcription connection is renewed
+     * with each phrase. Reopening it interrupts what is sounding and makes a Bluetooth headset switch its link.
      * The phrase ends when Claude's punctuation closes it and the text stays still (other engines: a pause after speech).
      */
     fun startContinuous(context: Context, graph: AppGraph, engine: VoiceEngine): Session {
@@ -141,10 +144,22 @@ object VoiceInput {
         take(session)
         session.job = scope.launch {
             var failures = 0
+            // What is said while a connection is being renewed waits here for the next one.
+            val audio = Channel<ByteArray>(MIC_BUFFER_CHUNKS, BufferOverflow.DROP_OLDEST)
+            if (engine != VoiceEngine.SYSTEM) launch {
+                try {
+                    keepMicOpen(context, graph, audio)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    session.phrases.close(e)
+                    session.job?.cancel()
+                }
+            }
             try {
                 while (isActive) {
                     val said = try {
-                        if (engine == VoiceEngine.SYSTEM) systemPhrase(context, session) else cloudPhrase(graph, engine, session)
+                        if (engine == VoiceEngine.SYSTEM) systemPhrase(context, session) else cloudPhrase(graph, engine, session, audio)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -168,6 +183,36 @@ object VoiceInput {
         return session
     }
 
+    /** Records into [audio] until cancelled. It only reopens when the microphone changes (a headset comes or goes) or fails. */
+    private suspend fun keepMicOpen(context: Context, graph: AppGraph, audio: Channel<ByteArray>) {
+        var failures = 0
+        while (true) {
+            val opened = MicRecorder.device(graph)?.id
+            var asked = 0
+            var changed = 0
+            try {
+                MicRecorder.record(
+                    graph, echoCancel = true,
+                    keepGoing = {
+                        // Every 2 s, and twice in a row: devices come and go for a moment when a link starts.
+                        if (++asked % 20 == 0) changed = if (MicRecorder.device(graph)?.id != opened) changed + 1 else 0
+                        changed < 2
+                    },
+                ) { chunk, _ ->
+                    failures = 0
+                    audio.trySend(chunk)
+                }
+                AudioRoute.routeCall(context)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                VoiceTrace.mark("mic_error", e.message.orEmpty())
+                if (++failures >= MAX_FAILURES) throw e
+                delay(1_000)
+            }
+        }
+    }
+
     private suspend fun mirror(segment: CloudDictation, session: Session) = kotlinx.coroutines.coroutineScope {
         launch { segment.partial.collect { session._text.value = it } }
         launch { segment.level.collect { session._level.value = it } }
@@ -175,9 +220,9 @@ object VoiceInput {
     }
 
     /** One phrase with a cloud engine, ended by [endOfPhrase]. */
-    private suspend fun cloudPhrase(graph: AppGraph, engine: VoiceEngine, session: Session): String =
+    private suspend fun cloudPhrase(graph: AppGraph, engine: VoiceEngine, session: Session, audio: Channel<ByteArray>): String =
         kotlinx.coroutines.coroutineScope {
-            val segment = CloudDictation(graph, engine, echoCancel = true)
+            val segment = CloudDictation(graph, engine, external = audio)
             session.segment = segment
             val mirror = launch { mirror(segment, session) }
             val watcher = launch { endOfPhrase(segment, engine == VoiceEngine.CLAUDE) }
@@ -192,8 +237,8 @@ object VoiceInput {
 
     /**
      * Ends [segment] when the phrase is over. Claude punctuates each phrase when it ends: the text ends a sentence and
-     * stays still (and the microphone is quiet). Other engines: a pause after speech. A long silence also restarts
-     * the segment, to keep the connection fresh.
+     * stays still (and the microphone is quiet); noise without words never counts as a phrase. Other engines: a pause
+     * after something loud enough to be speech. A long silence also restarts the segment, to keep the connection fresh.
      */
     internal suspend fun endOfPhrase(segment: CloudDictation, claude: Boolean) {
         val started = System.currentTimeMillis()
@@ -212,7 +257,7 @@ object VoiceInput {
                 lastActivity = now
                 if (text.isNotBlank()) heardSpeech = true
             }
-            if (segment.level.value > SPEECH_LEVEL) { lastVoice = now; lastActivity = now; heardSpeech = true }
+            if (segment.level.value > SPEECH_LEVEL) { lastVoice = now; lastActivity = now; if (!claude) heardSpeech = true }
             val quiet = now - lastVoice >= MIC_QUIET_MS
             if (claude && text.isNotBlank() && quiet) {
                 val still = now - lastTextChange
@@ -229,7 +274,7 @@ object VoiceInput {
                 segment.stop()
                 return
             }
-            if (!heardSpeech && now - started > IDLE_RESTART_MS) {
+            if (!heardSpeech && quiet && now - started > IDLE_RESTART_MS) {
                 segment.stop()
                 return
             }
@@ -273,6 +318,8 @@ object VoiceInput {
     }
 
     private const val MAX_FAILURES = 3
+    /** 15 s of audio, in chunks of 100 ms. */
+    private const val MIC_BUFFER_CHUNKS = 150
     private const val SILENCE_END_MS = 1_500L
     /** With Claude the punctuation ends the phrase; volume only acts as a fallback after this much quiet. */
     private const val CLAUDE_FALLBACK_SILENCE_MS = 6_000L

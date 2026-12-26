@@ -40,11 +40,19 @@ object AudioRoute {
     /**
      * Call-like audio for the conversation mode: the phone goes into communication mode and the agent's voice is
      * played as call audio, so the platform echo canceller (which uses the call path as its reference) can remove it
-     * from the microphone. The earpiece is swapped for the loudspeaker; headsets keep their own route.
+     * from the microphone. The earpiece is swapped for the loudspeaker; headsets keep their own route. It lasts the whole
+     * mode: nothing in it may leave or re-enter the call, since a Bluetooth headset goes silent while it switches.
      */
     fun enterCall(context: Context) {
         val am = context.getSystemService(AudioManager::class.java)
         am.mode = AudioManager.MODE_IN_COMMUNICATION
+        ReadAloud.callAudio = true
+        routeCall(context)
+    }
+
+    /** Chooses where the call sounds. Again when a headset comes or goes during the mode. */
+    fun routeCall(context: Context) {
+        val am = context.getSystemService(AudioManager::class.java)
         // A chosen Bluetooth microphone (headset, car) carries the call both ways: route the call to it.
         val chosen = Microphones.resolve(context, context.applicationContext.let { (it as com.agentr.AgentrApp).graph.settings.current.microphone })
         if (chosen.bluetooth) {
@@ -56,7 +64,6 @@ object AudioRoute {
             am.availableCommunicationDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
                 ?.let { am.setCommunicationDevice(it) }
         }
-        ReadAloud.callAudio = true
         VoiceTrace.mark("call_audio", "modo comunicación, salida: ${am.communicationDevice?.productName} (tipo ${am.communicationDevice?.type})")
     }
 

@@ -1,9 +1,5 @@
 package com.agentr.voice
 
-import android.annotation.SuppressLint
-import android.media.AudioFormat
-import android.media.AudioRecord
-import android.media.MediaRecorder
 import com.agentr.AppGraph
 import com.agentr.core.AppJson
 import com.agentr.core.settings.AuthMethod
@@ -22,7 +18,6 @@ import com.agentr.llm.LlmException
 import com.agentr.llm.await
 import com.agentr.llm.httpError
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -30,7 +25,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -48,8 +42,6 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Locale
 import java.util.concurrent.TimeUnit
-import kotlin.math.log10
-import kotlin.math.sqrt
 
 /** A dictation failure with a message ready for the user. */
 class DictationException(message: String) : Exception(message)
@@ -63,11 +55,9 @@ class DictationException(message: String) : Exception(message)
 class CloudDictation(
     private val graph: AppGraph,
     private val engine: VoiceEngine,
-    /** Record with echo cancellation (VOICE_COMMUNICATION), to listen while the phone itself is speaking. */
-    private val echoCancel: Boolean = false,
     /**
-     * Audio from elsewhere instead of the phone's microphone (the web remote's browser): 16 kHz mono PCM16 chunks.
-     * Closing the channel ends the capture like [stop].
+     * Audio from elsewhere instead of opening the microphone (the web remote's browser, or the conversation mode's
+     * always-open microphone): 16 kHz mono PCM16 chunks. Closing the channel ends the capture like [stop].
      */
     private val external: kotlinx.coroutines.channels.ReceiveChannel<ByteArray>? = null,
 ) {
@@ -125,7 +115,6 @@ class CloudDictation(
      * Captures audio until [stop] (or [MAX_RECORDING_MS]), calling [onChunk] for every ~100 ms of PCM with
      * whether it sounds like speech. Pauses do not end the capture.
      */
-    @SuppressLint("MissingPermission") // Callers check RECORD_AUDIO before starting.
     private suspend fun capture(onChunk: suspend (ByteArray, Boolean) -> Unit) {
         if (external != null) captureExternal(external, onChunk) else captureMic(onChunk)
     }
@@ -140,98 +129,31 @@ class CloudDictation(
                 val next = kotlinx.coroutines.withTimeoutOrNull(200) { source.receiveCatching() } ?: continue
                 val chunk = next.getOrNull() ?: break
                 if (chunk.isEmpty()) continue
-                val db = dbfs(chunk)
+                val db = MicRecorder.dbfs(chunk)
                 _level.value = ((db + 50f) / 40f).coerceIn(0f, 1f)
                 elapsedMs += chunk.size * 1000L / BYTES_PER_SECOND
-                onChunk(chunk, db > SPEECH_DBFS)
+                onChunk(chunk, db > MicRecorder.SPEECH_DBFS)
             }
         } finally {
             _level.value = 0f
         }
     }
 
-    @SuppressLint("MissingPermission")
-    private suspend fun captureMic(onChunk: suspend (ByteArray, Boolean) -> Unit) =
-        withContext(Dispatchers.IO) {
-            val minBuffer = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-            val record = AudioRecord(
-                if (echoCancel) MediaRecorder.AudioSource.VOICE_COMMUNICATION else MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuffer, CHUNK_BYTES * 4),
-            )
-            if (record.state != AudioRecord.STATE_INITIALIZED) {
-                record.release()
-                throw DictationException("No se pudo abrir el micrófono.")
+    private suspend fun captureMic(onChunk: suspend (ByteArray, Boolean) -> Unit) {
+        var elapsedMs = 0L
+        try {
+            MicRecorder.record(
+                graph, echoCancel = false,
+                keepGoing = { !stopRequested && elapsedMs < MAX_RECORDING_MS },
+                onStart = { _phase.value = Phase.LISTENING },
+            ) { chunk, db ->
+                _level.value = ((db + 50f) / 40f).coerceIn(0f, 1f)
+                elapsedMs += chunk.size * 1000L / BYTES_PER_SECOND
+                onChunk(chunk, db > MicRecorder.SPEECH_DBFS)
             }
-            // The microphone the user chose (long press on the mic button), when connected. Without a choice, in the
-            // car prefer the car's own microphone (Bluetooth hands-free): it sits by the driver and the car cancels its
-            // own speakers' echo; the phone's mic in a holder or pocket hears the speakers loudly.
-            val am = graph.app.getSystemService(android.media.AudioManager::class.java)
-            val chosen = Microphones.resolve(graph.app, graph.settings.current.microphone)
-            val carMic = chosen.device ?: if (graph.settings.current.microphone.isEmpty() && AudioRoute.external(graph.app)) {
-                am.getDevices(android.media.AudioManager.GET_DEVICES_INPUTS)
-                    .firstOrNull { it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO || it.type == android.media.AudioDeviceInfo.TYPE_BUS }
-            } else null
-            if (carMic != null) runCatching { record.preferredDevice = carMic }
-            // A Bluetooth microphone only records in communication mode (hands-free profile). The conversation mode is
-            // already in it; a plain dictation enters it just while recording.
-            val btCall = carMic != null && carMic.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO && am.mode != android.media.AudioManager.MODE_IN_COMMUNICATION
-            if (btCall) {
-                am.mode = android.media.AudioManager.MODE_IN_COMMUNICATION
-                am.availableCommunicationDevices.firstOrNull { it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO && it.productName == carMic.productName }
-                    ?.let { am.setCommunicationDevice(it) }
-            } else if (carMic != null && am.mode == android.media.AudioManager.MODE_IN_COMMUNICATION && carMic.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO) {
-                am.availableCommunicationDevices.firstOrNull { it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO && it.productName == carMic.productName }
-                    ?.let { am.setCommunicationDevice(it) }
-            }
-            val aec = if (echoCancel && android.media.audiofx.AcousticEchoCanceler.isAvailable()) {
-                runCatching { android.media.audiofx.AcousticEchoCanceler.create(record.audioSessionId)?.apply { enabled = true } }.getOrNull()
-            } else null
-            try {
-                record.startRecording()
-                VoiceTrace.mark(
-                    "mic_recording",
-                    listOfNotNull(
-                        if (echoCancel) "con cancelación de eco (${aec != null})" else null,
-                        carMic?.let { "micrófono: ${it.productName} (tipo ${it.type})" } ?: "micrófono del móvil",
-                        if (AudioRoute.external(graph.app)) "altavoces externos" else null,
-                    ).joinToString(", "),
-                )
-                _phase.value = Phase.LISTENING
-                val buffer = ByteArray(CHUNK_BYTES)
-                var elapsedMs = 0L
-                while (isActive && !stopRequested && elapsedMs < MAX_RECORDING_MS) {
-                    val n = record.read(buffer, 0, buffer.size)
-                    if (n < 0) throw DictationException("Error del micrófono ($n).")
-                    if (n == 0) continue
-                    val chunk = buffer.copyOf(n)
-                    val db = dbfs(chunk)
-                    _level.value = ((db + 50f) / 40f).coerceIn(0f, 1f)
-                    elapsedMs += n * 1000L / BYTES_PER_SECOND
-                    if (db > SPEECH_DBFS) VoiceTrace.markSpeech()
-                    VoiceTrace.voiceActivity(db > SPEECH_DBFS)
-                    onChunk(chunk, db > SPEECH_DBFS)
-                }
-            } finally {
-                runCatching { aec?.release() }
-                runCatching { record.stop() }
-                record.release()
-                _level.value = 0f
-                if (btCall) runCatching { am.clearCommunicationDevice(); am.mode = android.media.AudioManager.MODE_NORMAL }
-            }
+        } finally {
+            _level.value = 0f
         }
-
-    private fun dbfs(pcm: ByteArray): Float {
-        val samples = ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-        var sum = 0.0
-        val count = samples.remaining()
-        if (count == 0) return -90f
-        while (samples.hasRemaining()) {
-            val s = samples.get() / 32768.0
-            sum += s * s
-        }
-        val rms = sqrt(sum / count)
-        return if (rms <= 1e-6) -90f else (20 * log10(rms)).toFloat()
     }
 
     // ---- Codex: upload each phrase as soon as the speaker pauses ---------------------------------------
@@ -560,16 +482,12 @@ class CloudDictation(
 
     companion object {
         private const val SAMPLE_RATE = 16_000
-        /** 100 ms of 16-bit mono audio. */
-        private const val CHUNK_BYTES = SAMPLE_RATE * 2 / 10
         private const val BYTES_PER_SECOND = SAMPLE_RATE * 2
         /** A pause this long ends a Codex phrase, which is then transcribed while the user keeps talking. */
         private const val PHRASE_PAUSE_MS = 600L
         private const val MIN_PHRASE_MS = 1_000L
         private const val MAX_LEADING_SILENCE_MS = 1_500L
         private const val LEAD_IN_BYTES = BYTES_PER_SECOND * 3 / 10
-        /** Louder than this (dBFS) counts as speech. */
-        private const val SPEECH_DBFS = -42f
         /** Safety cap: a capture nobody stops ends after this long. */
         private const val MAX_RECORDING_MS = 600_000L
         private const val CONNECT_TIMEOUT_MS = 15_000L

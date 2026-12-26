@@ -106,6 +106,7 @@ object ConversationMode {
         ConversationService.start(context)
         appContext = context.applicationContext
         AudioRoute.enterCall(context.applicationContext)
+        AmbientMusic.start(graph.scope)
         val session = VoiceInput.startContinuous(context.applicationContext, graph, engine)
         mic = session
         job = graph.scope.launch {
@@ -142,6 +143,7 @@ object ConversationMode {
 
     private fun finish(reason: String?) {
         ReadAloud.stop()
+        AmbientMusic.stop()
         appContext?.let(AudioRoute::exitCall)
         appContext = null
         mic?.let(VoiceInput::cancel)
@@ -195,7 +197,8 @@ object ConversationMode {
                 // The microphone failed for good.
                 finish("Modo conversación detenido: no se pudo usar el micrófono")
             }
-            // While the agent speaks, a phrase already underway means the user is talking: stop the voice at once.
+            // While the agent speaks, words from the transcription mean the user is talking: stop the voice at once. Noise
+            // alone never does.
             launch {
                 combine(ReadAloud.speaking, session.text) { speaking, text -> speaking != null && text.isNotBlank() }
                     .collect { talkingOver ->
@@ -388,8 +391,9 @@ object ConversationMode {
         }
     }
 
+    /** Call audio like everything else in the mode: media sound would pull a Bluetooth headset out of the call. */
     private fun beep() = runCatching {
-        ToneGenerator(AudioManager.STREAM_MUSIC, 40).apply { startTone(ToneGenerator.TONE_PROP_BEEP, 120) }
+        ToneGenerator(AudioManager.STREAM_VOICE_CALL, 40).apply { startTone(ToneGenerator.TONE_PROP_BEEP, 120) }
             .also { Thread { Thread.sleep(300); it.release() }.start() }
     }
 }
