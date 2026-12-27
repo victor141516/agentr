@@ -52,17 +52,32 @@ object ClaudeTts {
     /** Languages offered in the settings: code to label. */
     val LANGUAGES = listOf("es" to "Español", "" to "Automático")
 
-    /** [language] overrides the one in the settings. */
-    private fun url(graph: AppGraph, voice: String, language: String?): String {
-        val s = graph.settings.current
-        val lang = language ?: s.claudeVoiceLanguage
-        return Endpoints(s).claudeTextToSpeech + "?voice=" + voice + if (lang.isEmpty()) "" else "&language=$lang"
-    }
+    /**
+     * Start of an imaginary reply, sent with every text and never read: it tells the service that what follows is Spanish.
+     * The URL's language=es would do it too, but it swaps the male voices for a female one. It has to be long: with a
+     * short sentence the accent still comes out wrong.
+     */
+    private const val SPANISH_OPENING =
+        "Hola, buenas. Vale, ahora mismo te cuento con calma lo que he encontrado sobre lo que me preguntabas."
+
+    /** The language to read in: [override], else the one in the settings; empty = the service guesses it. */
+    private fun language(graph: AppGraph, override: String?) = override ?: graph.settings.current.claudeVoiceLanguage
+
+    private fun url(graph: AppGraph, voice: String, language: String) =
+        Endpoints(graph.settings.current).claudeTextToSpeech + "?voice=" + voice +
+            if (language.isEmpty() || language == "es") "" else "&language=$language"
+
+    private fun textChunk(text: String, language: String) = buildJsonObject {
+        put("type", JsonPrimitive("text_chunk"))
+        put("text", JsonPrimitive(text))
+        if (language == "es") put("reply_opening", JsonPrimitive(SPANISH_OPENING))
+    }.toString()
 
     /** The whole of [text] as 16 kHz mono PCM16 (no playback), for the web remote; null on failure. */
     suspend fun synthesize(graph: AppGraph, text: String, voice: String, ratePercent: Int): ByteArray? {
         val auth = runCatching { graph.auth.headers(AuthMethod.CLAUDE_OAUTH) }.getOrElse { return null }
-        val req = Request.Builder().url(url(graph, voice, null))
+        val lang = language(graph, null)
+        val req = Request.Builder().url(url(graph, voice, lang))
             .apply { auth.forEach { (k, v) -> if (k in HEADERS) header(k, v) } }.build()
         val out = java.io.ByteArrayOutputStream()
         val done = CompletableDeferred<Boolean>()
@@ -70,7 +85,7 @@ object ClaudeTts {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 val speed = ratePercent.coerceIn(50, 250) / 100.0
                 if (speed != 1.0) webSocket.send("""{"type":"set_playback_speed","speed":$speed}""")
-                webSocket.send(buildJsonObject { put("type", JsonPrimitive("text_chunk")); put("text", JsonPrimitive(text)) }.toString())
+                webSocket.send(textChunk(text, lang))
                 webSocket.send("""{ "type": "close_stream" }""")
             }
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) { synchronized(out) { out.write(bytes.toByteArray()) } }
@@ -104,8 +119,9 @@ object ClaudeTts {
      */
     class Session(
         private val graph: AppGraph, private val voice: String, private val ratePercent: Int, private val callAudio: Boolean,
-        private val language: String? = null,
+        language: String? = null,
     ) {
+        private val language = language(graph, language)
         val done = CompletableDeferred<Boolean>()
         /** The voice started (true) or went silent with the reading still open (false). */
         @Volatile var onSound: ((Boolean) -> Unit)? = null
@@ -184,7 +200,7 @@ object ClaudeTts {
             for (c in commands) {
                 if (stopped) return
                 when (c) {
-                    is Command.Say -> usable()?.ws?.send(buildJsonObject { put("type", JsonPrimitive("text_chunk")); put("text", JsonPrimitive(c.text)) }.toString())
+                    is Command.Say -> usable()?.ws?.send(textChunk(c.text, language))
                     Command.Warm -> usable()
                     Command.Flush -> closePart()
                 }
