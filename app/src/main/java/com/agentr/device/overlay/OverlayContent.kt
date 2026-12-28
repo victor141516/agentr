@@ -6,10 +6,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -79,6 +77,9 @@ import androidx.compose.material.icons.outlined.Info
 import kotlinx.coroutines.delay
 
 private const val CALLOUT_MS = 4_500L
+/** Extra time to read a message, per character. */
+private const val READING_MS = 35L
+private const val MAX_CALLOUT_MS = 15_000L
 
 /** The bubble alone, always the same size, in its own window (so the callout can never resize it). */
 @Composable
@@ -90,14 +91,14 @@ internal fun BubbleWindow() {
 }
 
 /**
- * The callout, in its own window anchored to the left of the bubble and top-aligned with it. Questions and
- * approvals always show and stay; the informative ones (current step, done…) only when enabled, for a while.
+ * The callout, in its own window anchored to the left of the bubble and top-aligned with it. Nothing shows here unless
+ * the user turned the bubble's messages on. Questions and approvals stay; the rest (messages, steps, done…) for a while.
+ * It only fades: animating its size would resize the window frame by frame, narrow and tall at first.
  */
 @Composable
 internal fun CalloutWindow() {
     val ui = AgentOverlay.ui.value ?: return
     val dragging = AgentOverlay.dragging.value
-    val showInfo = AgentOverlay.showInfo.value
     val dockRight = AgentOverlay.dockRight.value
     val run = ui.run
     val approval = run?.pendingApproval
@@ -105,25 +106,27 @@ internal fun CalloutWindow() {
     val waiting = approval != null || question != null || run?.pendingSecret != null
 
     var calloutVisible by remember { mutableStateOf(false) }
-    LaunchedEffect(run?.status, run?.step, approval?.id, question?.id, ui.outcome, ui.queued.size, AgentOverlay.calloutRequest.intValue) {
+    LaunchedEffect(
+        run?.startedAt, ui.message?.id, ui.step, approval?.id, question?.id, run?.pendingSecret?.id,
+        ui.outcome, ui.queued.size, AgentOverlay.calloutRequest.intValue,
+    ) {
         calloutVisible = true
         if (!waiting) {
-            delay(CALLOUT_MS)
+            delay((CALLOUT_MS + (ui.message?.text?.length ?: 0) * READING_MS).coerceAtMost(MAX_CALLOUT_MS))
             calloutVisible = false
         }
     }
-    val visible = !dragging && calloutVisible && (waiting || showInfo)
+    val visible = !dragging && calloutVisible && AgentOverlay.showMessages.value
 
     // Fixed minimum height = the bubble's, so a one-line callout is centred on it and taller ones grow downwards.
     Box(
         contentAlignment = if (dockRight) Alignment.CenterEnd else Alignment.CenterStart,
         modifier = Modifier.padding(vertical = AgentOverlay.WINDOW_PADDING_DP.dp).heightIn(min = AgentOverlay.BUBBLE_DP.dp),
     ) {
-        val edge = if (dockRight) Alignment.End else Alignment.Start
         AnimatedVisibility(
             visible = visible,
-            enter = fadeIn() + expandHorizontally(expandFrom = edge),
-            exit = if (dragging) ExitTransition.None else fadeOut() + shrinkHorizontally(shrinkTowards = edge),
+            enter = fadeIn(),
+            exit = if (dragging) ExitTransition.None else fadeOut(),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (!dockRight) Spacer(Modifier.width(8.dp))
@@ -169,6 +172,7 @@ private fun Bubble(ui: BubbleUi) {
     val talking = conversation?.conversationId == ui.conversationId
     val label = when {
         talking -> "Agentr te está escuchando (modo conversación). Toca para abrir la conversación"
+        AgentOverlay.answersInApp() -> "Agentr espera tu respuesta. Toca para abrir la conversación"
         working -> "Agentr: ${run!!.status}. Toca para hablar con Agentr"
         else -> "Agentr: toca para hablar con Agentr"
     }
@@ -338,7 +342,16 @@ private fun Callout(ui: BubbleUi) {
                 run != null -> Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Caption(if (run.step > 0) "Agentr · paso ${run.step}" else "Agentr")
-                        Text(run.status, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        ui.message?.let { MessageText(it) }
+                        (ui.step ?: if (ui.message == null) "Pensando…" else null)?.let { step ->
+                            Text(
+                                step,
+                                style = if (ui.message == null) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
+                                color = if (ui.message == null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         if (ui.queued.isNotEmpty()) {
                             Text(
                                 "Mensaje en cola: «${ui.queued.last()}»",
@@ -369,6 +382,7 @@ private fun Callout(ui: BubbleUi) {
                         Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                         Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
+                    ui.message?.let { MessageText(it) }
                     Text(
                         "Toca la burbuja para responder por voz",
                         style = MaterialTheme.typography.bodySmall,
@@ -380,18 +394,33 @@ private fun Callout(ui: BubbleUi) {
     }
 }
 
+/** The start of the agent's message (the rest is a tap away, in the app); untrusted values in their colour. */
+@Composable
+private fun MessageText(message: BubbleMessage) {
+    val text = remember(message) {
+        androidx.compose.ui.text.buildAnnotatedString {
+            message.pieces().forEach { (piece, dirty) ->
+                if (dirty) pushStyle(androidx.compose.ui.text.SpanStyle(background = com.agentr.ui.theme.DirtyColors.highlight))
+                append(piece)
+                if (dirty) pop()
+            }
+        }
+    }
+    Text(text, style = MaterialTheme.typography.bodyMedium, maxLines = 8, overflow = TextOverflow.Ellipsis)
+}
+
 @Composable
 private fun Caption(text: String) {
     Text(text, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
 }
 
 /**
- * Drop targets shown at the bottom while the bubble is dragged: ⓘ toggles the informative callouts (crossed
+ * Drop targets shown at the bottom while the bubble is dragged: ⓘ toggles the messages beside it (crossed
  * out while they are shown, meaning "drop here to hide them") and ✕ hides the bubble until the next run.
  */
 @Composable
 internal fun DropTargets() {
-    val showInfo = AgentOverlay.showInfo.value
+    val showMessages = AgentOverlay.showMessages.value
     Row(
         horizontalArrangement = Arrangement.spacedBy(AgentOverlay.TARGET_GAP_DP.dp),
         modifier = Modifier.padding(AgentOverlay.WINDOW_PADDING_DP.dp),
@@ -400,11 +429,11 @@ internal fun DropTargets() {
             over = AgentOverlay.overInfo.value,
             overColor = MaterialTheme.colorScheme.primaryContainer,
             overContent = MaterialTheme.colorScheme.onPrimaryContainer,
-            description = if (showInfo) "Soltar aquí para ocultar los mensajes informativos" else "Soltar aquí para mostrar los mensajes informativos",
+            description = if (showMessages) "Soltar aquí para ocultar los mensajes" else "Soltar aquí para mostrar los mensajes",
         ) {
             Box(contentAlignment = Alignment.Center, modifier = Modifier.size(30.dp)) {
                 Icon(Icons.Outlined.Info, contentDescription = null, modifier = Modifier.size(28.dp))
-                if (showInfo) {
+                if (showMessages) {
                     val stroke = androidx.compose.material3.LocalContentColor.current
                     androidx.compose.foundation.Canvas(Modifier.size(30.dp)) {
                         drawLine(stroke, androidx.compose.ui.geometry.Offset(size.width * 0.12f, size.height * 0.12f),

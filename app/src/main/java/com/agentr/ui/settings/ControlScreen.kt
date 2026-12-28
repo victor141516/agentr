@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Accessibility
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Grid4x4
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.PictureInPicture
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Visibility
@@ -197,15 +198,25 @@ internal fun ControlScreen(onBack: () -> Unit, onOpenPermissions: () -> Unit) {
             ) { on -> graph.updateSettings { it.copy(annotateScreenshots = on) } }
         }
 
-        sectionHeader("Indicador")
+        sectionHeader("Burbuja flotante")
         item(key = "overlay") {
             SettingsSwitch(
                 icon = Icons.Outlined.PictureInPicture,
-                title = "Burbuja flotante",
-                summary = "Sobre otras apps muestra qué está haciendo el agente y sigue ahí al terminar: tócala para responder por voz. " +
+                title = "Mostrar la burbuja",
+                summary = "Aparece sobre otras apps mientras el agente trabaja y sigue ahí al terminar: tócala para responder por voz. " +
                     "Arrástrala para moverla o suéltala en ✕ para ocultarla. Necesita el servicio de accesibilidad o el permiso «Mostrar sobre otras apps».",
                 checked = settings.overlayEnabled,
             ) { on -> graph.updateSettings { it.copy(overlayEnabled = on) } }
+        }
+        item(key = "overlay_messages") {
+            SettingsSwitch(
+                icon = Icons.Outlined.ChatBubbleOutline,
+                title = "Mostrar mensajes en la burbuja",
+                summary = if (settings.overlayMessages) "Enseña a su lado los mensajes del agente, lo que está haciendo y sus preguntas, para responder ahí mismo"
+                else "Solo se ve la burbuja. Si el agente te pregunta algo, tócala para responder en la app",
+                checked = settings.overlayMessages,
+                enabled = settings.overlayEnabled,
+            ) { on -> graph.updateSettings { it.copy(overlayMessages = on) } }
         }
     }
 }

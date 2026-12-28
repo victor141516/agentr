@@ -91,10 +91,10 @@ data class AppSettings(
     /** Draw numbered element boxes on screenshots (set-of-marks). */
     val annotateScreenshots: Boolean = true,
     val controlMode: ControlMode = ControlMode.AUTO,
-    /** Floating status pill over other apps while the agent works. */
+    /** Floating bubble over other apps while the agent works. */
     val overlayEnabled: Boolean = true,
-    /** The bubble shows informative callouts (current step, done…); questions and approvals always show. */
-    val overlayShowInfo: Boolean = true,
+    /** The bubble shows the agent's messages, steps and questions beside it; otherwise tapping it opens the app to answer. */
+    val overlayMessages: Boolean = false,
     val haptics: Boolean = true,
     val autoTitle: Boolean = true,
     val memoryEnabled: Boolean = true,

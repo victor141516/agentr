@@ -20,8 +20,11 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.agentr.AppGraph
 import com.agentr.R
 import com.agentr.agent.LiveRun
+import com.agentr.agent.RunPhase
 import com.agentr.core.AppVisibility
 import com.agentr.core.model.Role
+import com.agentr.core.stripMarkdown
+import com.agentr.safety.SafePolicy
 import com.agentr.device.AgentAccessibilityService
 import com.agentr.ui.theme.AgentrTheme
 import com.agentr.ui.voice.AssistantActivity
@@ -40,7 +43,12 @@ import kotlin.math.roundToInt
 
 internal data class BubbleUi(
     val conversationId: String,
+    /** Without the text being streamed: the bubble only shows what is complete. */
     val run: LiveRun?,
+    /** The agent's latest message, complete. */
+    val message: BubbleMessage?,
+    /** What the agent is doing with a tool since that message, e.g. "Tocando «Enviar»". */
+    val step: String?,
     /** Other conversations running at the same time. */
     val others: Int,
     val outcome: Outcome?,
@@ -55,12 +63,13 @@ internal sealed interface Outcome {
 }
 
 /**
- * Floating bubble over other apps. It appears when the agent starts working, shows a short callout
- * explaining each step, and stays afterwards: tapping it dictates a voice message for the same
- * conversation. The bubble has a fixed size and its own window; the callout lives in another window placed
+ * Floating bubble over other apps. It appears when the agent starts working and stays afterwards: tapping it
+ * dictates a voice message for the same conversation. With AppSettings.overlayMessages, a callout beside it shows the
+ * agent's messages (each one whole, never while it is being written), its steps and its questions. Without it, tapping
+ * the bubble while the agent waits for an answer opens the conversation in the app. The bubble has a fixed size and its own window; the callout lives in another window placed
  * next to it (towards the screen centre), so a long text never resizes or moves the bubble. Drag it anywhere:
  * on release it docks to the nearest side edge and remembers the spot. While dragging, two drop targets appear:
- * ✕ hides the bubble until the next run and ⓘ toggles the informative callouts (questions always show).
+ * ✕ hides the bubble until the next run and ⓘ toggles the callout.
  *
  * Hosted by the accessibility service (no extra permission) or, without it, as an app overlay
  * ("Mostrar sobre otras apps"). Hidden while Agentr itself is on screen. Main thread only.
@@ -90,8 +99,8 @@ object AgentOverlay {
     internal val dragging = mutableStateOf(false)
     internal val overDismiss = mutableStateOf(false)
     internal val overInfo = mutableStateOf(false)
-    /** Mirrors AppSettings.overlayShowInfo. */
-    internal val showInfo = mutableStateOf(true)
+    /** Mirrors AppSettings.overlayMessages. */
+    internal val showMessages = mutableStateOf(false)
     /** Bumped to show the callout again (run finished, re-shown after a drag…). */
     internal val calloutRequest = mutableIntStateOf(0)
 
@@ -99,6 +108,8 @@ object AgentOverlay {
     private var dismissed = false
     private var running = emptySet<String>()
     private var outcome: Outcome? = null
+    private var message: BubbleMessage? = null
+    private var step: String? = null
 
     private class Host(val context: Context, val type: Int) {
         val windowManager: WindowManager = context.getSystemService(WindowManager::class.java)
@@ -111,7 +122,10 @@ object AgentOverlay {
     private var callout: View? = null
     private var target: View? = null
     private val bubbleParams = layoutParams("bubble")
-    private val calloutParams = layoutParams("callout")
+    private val calloutParams = layoutParams("callout").apply {
+        // It grows towards the screen centre, which moves its corner: without this the system slides it there.
+        if (android.os.Build.VERSION.SDK_INT >= 34) setCanPlayMoveAnimation(false)
+    }
     private var snapBack: android.animation.ValueAnimator? = null
     private val targetParams = layoutParams("dismiss").apply {
         gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
@@ -139,7 +153,7 @@ object AgentOverlay {
         this.graph = graph
         dockRight.value = prefs().getBoolean(KEY_RIGHT, true)
         scope.launch {
-            graph.settings.settings.map { it.overlayShowInfo }.distinctUntilChanged().collect { showInfo.value = it }
+            graph.settings.settings.map { it.overlayMessages }.distinctUntilChanged().collect { showMessages.value = it }
         }
         scope.launch {
             combine(
@@ -177,6 +191,10 @@ object AgentOverlay {
         }
         val run = id?.let { s.runs[it] }
         if (run != null) outcome = null
+        val latest = id?.let(::latestMessage)
+        if (latest?.id != message?.id || run == null) step = null
+        message = latest
+        if (run != null && (run.phase == RunPhase.TOOL || run.phase == RunPhase.COMPACTING)) step = run.status
         val visible = s.enabled && !dismissed && id != null && !s.appInForeground
         if (!visible) {
             detach()
@@ -188,7 +206,18 @@ object AgentOverlay {
             return
         }
         attachFailures = 0
-        ui.value = BubbleUi(id!!, run, s.runs.size - if (run != null) 1 else 0, outcome, s.queued[id].orEmpty())
+        ui.value = BubbleUi(
+            id!!, run?.copy(draftText = "", draftReasoning = ""), message, step,
+            s.runs.size - if (run != null) 1 else 0, outcome, s.queued[id].orEmpty(),
+        )
+    }
+
+    /** Prepared once per message: this runs with every piece of text that is streamed. */
+    private fun latestMessage(id: String): BubbleMessage? {
+        val m = BubbleMessage.latest(graph.conversations.get(id)?.messages.orEmpty()) ?: return null
+        message?.takeIf { it.id == m.id }?.let { return it }
+        val text = SafePolicy.renderSlots(m.text, marked = true, escapeMarkdown = false) { graph.safety.boxes.content(id, it) }
+        return BubbleMessage(m.id, text.stripMarkdown().take(BubbleMessage.MAX_CHARS))
     }
 
     private fun outcomeOf(id: String): Outcome {
@@ -375,9 +404,9 @@ object AgentOverlay {
         }
         if (overInfo.value) {
             overInfo.value = false
-            val show = !showInfo.value
-            showInfo.value = show
-            graph.scope.launch { graph.settings.update { it.copy(overlayShowInfo = show) } }
+            val show = !showMessages.value
+            showMessages.value = show
+            graph.scope.launch { graph.settings.update { it.copy(overlayMessages = show) } }
         }
         // Dock to the nearest side edge where it was dropped, and remember the spot.
         val screen = h.windowManager.currentWindowMetrics.bounds
@@ -432,8 +461,14 @@ object AgentOverlay {
 
     // ---- Actions -------------------------------------------------------------------------------
 
-    /** Tap on the bubble: talk hands-free (full-screen assistant) in its conversation. */
+    /** The agent waits for an answer that is not shown beside the bubble: it is given in the app. */
+    internal fun answersInApp(): Boolean = !showMessages.value && ui.value?.run?.let {
+        it.pendingApproval != null || it.pendingQuestion != null || it.pendingSecret != null
+    } == true
+
+    /** Tap on the bubble: talk hands-free (full-screen assistant) in its conversation, or answer in the app. */
     internal fun onBubbleTap() {
+        if (answersInApp()) return openConversation()
         val id = ui.value?.conversationId ?: return
         val context = host?.context ?: graph.app
         runCatching { context.startActivity(AssistantActivity.intent(graph.app, id)) }

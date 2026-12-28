@@ -100,6 +100,7 @@ class WebSettings(private val context: Context, private val graph: AppGraph) {
                 bool("visionEnabled", "Visión", "Enviar capturas al modelo.", { it.visionEnabled }, { copy(visionEnabled = it) }),
                 bool("annotateScreenshots", "Marcar elementos en las capturas", null, { it.annotateScreenshots }, { copy(annotateScreenshots = it) }),
                 bool("overlayEnabled", "Burbuja flotante", null, { it.overlayEnabled }, { copy(overlayEnabled = it) }),
+                bool("overlayMessages", "Mostrar mensajes en la burbuja", null, { it.overlayMessages }, { copy(overlayMessages = it) }),
             ),
             "Voz" to listOf(
                 choice<VoiceEngine>("voiceEngine", "Motor de dictado", "En la web se usa Claude, ChatGPT o Gemini (el de Android no puede recibir audio de fuera).", { it.label }, { it.voiceEngine }, { copy(voiceEngine = it) }),

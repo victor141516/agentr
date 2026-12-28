@@ -25,7 +25,7 @@ object AskUserTool : AgentTool {
     override val title = "Preguntar al usuario"
     override val category = ToolCategory.INTERACTION
     override val description =
-        "Ask the user to choose between options, shown as buttons in the chat and in the floating bubble over other apps. " +
+        "Ask the user to choose between options, shown as buttons in the chat; over other apps, a notification and the floating bubble tell them. " +
             "Use it whenever you need a decision or a missing detail and the plausible answers are known " +
             "(which contact or file among several matches, which time, whether to do A or B) instead of asking in plain text. " +
             "The run pauses until the user taps an option; the result is the chosen option's text, or the user's own words " +
