@@ -40,6 +40,7 @@ class AgentrApp : Application() {
             override fun onActivityDestroyed(activity: Activity) = Unit
         })
         graph.scope.launch { graph.routineScheduler.rescheduleAll() }
+        graph.scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { com.agentr.skills.BundledSkills.install(this@AgentrApp) } }
         AgentOverlay.start(graph)
         com.agentr.agent.BackgroundNotifier.install(graph)
     }
