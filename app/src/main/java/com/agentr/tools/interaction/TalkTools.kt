@@ -13,11 +13,26 @@ import com.agentr.tools.tool
 import com.agentr.voice.ConversationMode
 import com.agentr.voice.TalkHold
 
-/** Offered to the model only during the conversation mode (ToolRegistry.enabled). */
 const val LET_USER_TALK = "let_user_talk"
+const val HANG_UP = "hang_up"
+
+/** Offered to the model only during the conversation mode (ToolRegistry.enabled). */
+val VOICE_ONLY_TOOLS = setOf(LET_USER_TALK, HANG_UP)
 
 private const val MAX_PHRASES = 20
 private const val DEFAULT_TIMEOUT_S = 60
+
+val hangUp: AgentTool = tool(
+    name = HANG_UP,
+    title = "Colgar",
+    category = ToolCategory.INTERACTION,
+    description = "End the voice conversation, like hanging up a call. Use it only when the user asks for it. It hangs up when your turn " +
+        "ends and your answer has been read aloud, so finish everything else first.",
+    summary = { "Terminar la conversación por voz" },
+) {
+    if (!ConversationMode.endAfterTurn(conversationId)) fail("The voice conversation mode is not on in this conversation.")
+    ok("The conversation will end when this turn does, unless the user says something else first. Close with one short sentence.")
+}
 
 val letUserTalk: AgentTool = tool(
     name = LET_USER_TALK,

@@ -59,6 +59,8 @@ object ConversationMode {
         val hold: TalkHold? = null,
         /** What they have said so far of the message being held. */
         val held: String = "",
+        /** The agent hangs up (hang_up tool) when this turn ends, unless the user says something first. */
+        val ending: Boolean = false,
     ) {
         /** The whole message being said, live. */
         val saying: String get() = joinSaid(held, heard)
@@ -110,6 +112,8 @@ object ConversationMode {
     private const val IDLE_MS = 5 * 60_000L
     /** Between a phrase leaving the live text and its arrival as a finished one. */
     private const val SETTLE_MS = 500L
+    /** Before hanging up: Bluetooth headphones play the last words with some delay. */
+    private const val HANG_UP_MS = 600L
 
     /** When the live text last changed, and when it last had a new word. */
     @Volatile private var lastTextAt = 0L
@@ -121,6 +125,13 @@ object ConversationMode {
     fun setHold(conversationId: String, hold: TalkHold?): Boolean {
         if (!isActive(conversationId)) return false
         update { it.copy(hold = hold) }
+        return true
+    }
+
+    /** Ends the mode once the current turn has finished and been read; false when it is not on in [conversationId]. */
+    fun endAfterTurn(conversationId: String): Boolean {
+        if (!isActive(conversationId)) return false
+        update { it.copy(ending = true) }
         return true
     }
 
@@ -210,6 +221,7 @@ object ConversationMode {
         data class Jobs(val jobs: List<ShellJob>) : Next
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class) // Channel.isEmpty
     private suspend fun run(context: Context, graph: AppGraph, conversationId: String, session: VoiceInput.Session) {
         // Phrases to send as the next turn (barge-ins and phrases said while idle land here).
         val next = Channel<String>(Channel.UNLIMITED)
@@ -325,6 +337,15 @@ object ConversationMode {
                     }
                 }
                 VoiceTrace.endTurn()
+                if (_state.value?.ending == true) {
+                    delay(HANG_UP_MS)
+                    val talking = !next.isEmpty || _state.value?.saying?.isNotBlank() == true || System.currentTimeMillis() - lastTextAt < SETTLE_MS
+                    if (!talking) {
+                        stop()
+                        return@coroutineScope
+                    }
+                    update { it.copy(ending = false) }
+                }
             }
         }
     }
@@ -417,13 +438,17 @@ object ConversationMode {
                                 text.append("\n\n")
                                 all.append("\n\n")
                             }
-                            is AgentManager.ReplyEvent.UserMessage -> if (interrupted || (started && ReadAloud.speaking.value != key)) {
-                                interrupted = false
-                                started = false
-                                prepared = false
-                                text.setLength(0)
-                                sent = 0
-                                key = "conv-${System.currentTimeMillis()}"
+                            is AgentManager.ReplyEvent.UserMessage -> {
+                                // They said something else before the agent hung up: it has to decide again.
+                                update { it.copy(ending = false) }
+                                if (interrupted || (started && ReadAloud.speaking.value != key)) {
+                                    interrupted = false
+                                    started = false
+                                    prepared = false
+                                    text.setLength(0)
+                                    sent = 0
+                                    key = "conv-${System.currentTimeMillis()}"
+                                }
                             }
                             is AgentManager.ReplyEvent.RunEnd -> Unit
                         }

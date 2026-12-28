@@ -37,7 +37,7 @@ class ToolRegistry {
      * [talking]: the conversation is in the voice conversation mode, which has a tool of its own.
      */
     fun enabled(settings: AppSettings, talking: Boolean = false): List<AgentTool> = all.filter {
-        (talking || it.name != com.agentr.tools.interaction.LET_USER_TALK) &&
+        (talking || it.name !in com.agentr.tools.interaction.VOICE_ONLY_TOOLS) &&
         settings.isToolEnabled(it.name) && (settings.memoryEnabled || it.category != ToolCategory.MEMORY) &&
             com.agentr.safety.SafePolicy.visible(it.name, settings.safeMode) && (it.name != "propose_plan" || settings.safeModePlan)
     }
