@@ -23,7 +23,8 @@ The release stays small because of choices in `app/build.gradle.kts` and the ver
 - `LD_PRELOAD=libremovefix.so`: musl's `remove()` fails on directories under proot, which breaks Gradle's temp cleanup.
 - `libsockfix.so` maps Unix socket files to the abstract namespace: SELinux forbids the shell user from creating socket files (tsx, Postgres, Node IPC).
 - `libshmfix.so` emulates System V shared memory, which Android kernels lack (Postgres).
-- apk-tools 3 cannot write its database here; `/sbin/apk` is apk-tools 2.
+- Android denies hard links to apps and the shell. The launcher uses `proot-fast -l`, which emulates them with hidden symlinks (`.l2s.*`): move folders that contain them from inside Alpine, since moving them from outside breaks them. `./alpine-old` is the previous launcher, without hard links.
+- `/sbin/apk` is apk-tools 2, from when apk-tools 3 could not write its database here (it needs hard links; version 3 works with `proot-fast`).
 - The app cannot read `/data/local/tmp` itself: the file tools reach it through Shizuku (`tools/files/Fs.kt`), so edit with `edit_file`/`write_file` rather than `sed`.
 
 ## Conventions
