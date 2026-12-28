@@ -87,7 +87,7 @@ object SafePolicy {
         "activate_skill" to clean(), "search_skills" to dirty(), "install_skill" to noBoxes(clean(Kind.ACTION)),
         "set_working_directory" to noBoxes(clean(Kind.ACTION)),
         // Interaction.
-        "ask_user" to noBoxes(clean()), "todo_write" to noBoxes(clean()),
+        "ask_user" to noBoxes(clean()), "todo_write" to noBoxes(clean()), "let_user_talk" to noBoxes(clean()),
         "request_secret" to noBoxes(clean(Kind.ACTION)), "list_secrets" to clean(),
         // Other conversations: the tools themselves box what comes from not-clean ones (opened without safe mode, or
         // tainted) and hide their titles; clean ones are read as they are. Their agents have tools: no boxes in.

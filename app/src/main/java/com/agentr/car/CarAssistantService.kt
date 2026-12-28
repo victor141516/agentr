@@ -70,7 +70,7 @@ class CarAssistantService : MediaBrowserServiceCompat() {
     private fun render(s: ConversationMode.State?) {
         val (title, subtitle) = when (s?.phase) {
             null -> "Agentr" to "Pulsa reproducir para hablar"
-            ConversationMode.Phase.LISTENING -> "Te escucho" to s.heard.ifBlank { "Habla con normalidad" }
+            ConversationMode.Phase.LISTENING -> "Te escucho" to s.saying.ifBlank { s.hold?.let { "Di «${it.phrases.first()}» al terminar" } ?: "Habla con normalidad" }
             ConversationMode.Phase.THINKING -> "Pensando…" to s.heard.ifBlank { s.said }
             ConversationMode.Phase.SPEAKING -> "Agentr" to s.reply.ifBlank { "Respondiendo…" }
         }

@@ -44,6 +44,7 @@ class ConversationService : LifecycleService() {
         when (intent?.action) {
             ACTION_STOP -> ConversationMode.stop()
             ACTION_INTERRUPT -> ConversationMode.interrupt()
+            ACTION_SEND -> ConversationMode.sendNow()
         }
         return START_NOT_STICKY
     }
@@ -54,7 +55,7 @@ class ConversationService : LifecycleService() {
         )
         val text = when (s?.phase) {
             ConversationMode.Phase.LISTENING -> "Escuchando${s.engine.takeIf { it.isNotEmpty() }?.let { " ($it)" }.orEmpty()}…" +
-                s.heard.takeIf { it.isNotBlank() }?.let { " «${it.takeLast(80)}»" }.orEmpty()
+                s.saying.takeIf { it.isNotBlank() }?.let { " «${it.takeLast(80)}»" }.orEmpty()
             ConversationMode.Phase.THINKING -> "Pensando…"
             ConversationMode.Phase.SPEAKING -> "Respondiendo"
             null -> "Preparando…"
@@ -70,6 +71,9 @@ class ConversationService : LifecycleService() {
         if (s?.phase == ConversationMode.Phase.SPEAKING) {
             builder.addAction(Notification.Action.Builder(null, "Interrumpir", action(ACTION_INTERRUPT, 1)).build())
         }
+        if (s?.hold != null && s.saying.isNotBlank()) {
+            builder.addAction(Notification.Action.Builder(null, "Enviar ya", action(ACTION_SEND, 3)).build())
+        }
         builder.addAction(Notification.Action.Builder(null, "Terminar", action(ACTION_STOP, 2)).build())
         return builder.build()
     }
@@ -78,6 +82,7 @@ class ConversationService : LifecycleService() {
         private const val ID = 4207
         private const val ACTION_STOP = "com.agentr.CONVERSATION_STOP"
         private const val ACTION_INTERRUPT = "com.agentr.CONVERSATION_INTERRUPT"
+        private const val ACTION_SEND = "com.agentr.CONVERSATION_SEND"
 
         fun start(context: Context) {
             try {

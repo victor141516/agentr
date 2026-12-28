@@ -324,7 +324,7 @@ object VoiceInput {
     /** With Claude the punctuation ends the phrase; volume only acts as a fallback after this much quiet. */
     private const val CLAUDE_FALLBACK_SILENCE_MS = 6_000L
     /** Claude's text ends in . ? ! and has not changed for this long: the phrase is over. */
-    private const val PUNCTUATED_STABLE_MS = 700L
+    private const val PUNCTUATED_STABLE_MS = 1_500L
     /** Text without final punctuation that has not changed for this long (a pause mid-sentence). */
     private const val UNPUNCTUATED_STABLE_MS = 2_000L
     /** The microphone must also be quiet this long, so speaking on right after a period is not cut. */

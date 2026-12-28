@@ -132,6 +132,8 @@ fun Composer(
     conversation: ConversationMode.State? = null,
     onEndConversation: () -> Unit = {},
     onInterruptConversation: () -> Unit = {},
+    /** Sends the message being held (the user asked to talk with pauses) without waiting for its phrase. */
+    onSendHeld: () -> Unit = {},
     /** AI-suggested next message: the empty box's placeholder; a swipe to the right or a double tap on the box writes it in. */
     suggestion: String? = null,
     /** The agent's task list: shown at the top of the box, above a divider; unfolding it makes the box grow. */
@@ -154,6 +156,7 @@ fun Composer(
             AnimatedVisibility(queued != null) {
                 QueuedMessage(queued.orEmpty(), onEditQueued)
             }
+            conversation?.hold?.let { hold -> HoldNotice(hold, canSend = conversation.saying.isNotBlank(), onSend = onSendHeld) }
             AnimatedVisibility(attachments.isNotEmpty()) {
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -189,7 +192,7 @@ fun Composer(
                 ) {
                     val phase = dictation?.phase?.collectAsStateWithLifecycle()?.value
                     // Conversation mode: what the user is saying right now, in any phase.
-                    val listeningText = conversation?.heard.orEmpty()
+                    val listeningText = conversation?.saying.orEmpty()
                     val shown = if (conversation != null) TextFieldValue(listeningText, TextRange(listeningText.length)) else value
                     if (offered != null) SuggestionPlaceholder(offered)
                     else if (shown.text.isEmpty()) {
@@ -445,6 +448,25 @@ private fun MicButton(onVoice: () -> Unit) {
                 )
             }
         }
+    }
+}
+
+/** The conversation mode is letting the user talk with pauses: what ends the message, and a button to send it now. */
+@Composable
+private fun HoldNotice(hold: com.agentr.voice.TalkHold, canSend: Boolean, onSend: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp).heightIn(min = 36.dp),
+    ) {
+        Text(
+            "Esperando a que digas «${hold.phrases.first()}»",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(end = 8.dp),
+        )
+        if (canSend) androidx.compose.material3.TextButton(onClick = onSend) { Text("Enviar ya") }
     }
 }
 

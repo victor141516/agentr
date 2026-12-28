@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material3.Icon
@@ -110,7 +111,8 @@ fun AssistantOverlay(
                 .clickable(remember { MutableInteractionSource() }, indication = null) {},
         ) {
             // What the user is saying now, or else their last message of this turn.
-            val partial = state?.heard?.takeIf { it.isNotBlank() } ?: state?.said.orEmpty()
+            // Of a long message, its end: what is being said now.
+            val partial = state?.saying?.takeIf { it.isNotBlank() }?.let { if (it.length > 220) "…" + it.takeLast(220) else it } ?: state?.said.orEmpty()
             val reply = state?.reply.orEmpty()
             if (phase != ConversationMode.Phase.LISTENING && reply.isNotBlank()) {
                 // What the user said, small, and the reply as it arrives, large and scrollable.
@@ -163,13 +165,15 @@ fun AssistantOverlay(
                 if (onKeyboard != null) GlassButton(Icons.Rounded.Keyboard, "Escribir", onKeyboard)
                 Text(
                     when (phase) {
-                        ConversationMode.Phase.LISTENING -> "Te escucho · se envía al terminar la frase"
+                        ConversationMode.Phase.LISTENING -> state?.hold?.let { "Esperando a que digas «${it.phrases.first()}»" }
+                            ?: "Te escucho · se envía al terminar la frase"
                         ConversationMode.Phase.THINKING -> "Agentr está trabajando"
                         ConversationMode.Phase.SPEAKING -> "Toca la esfera para interrumpir"
                     },
                     color = Color.White.copy(alpha = 0.55f),
                     fontSize = 13.sp,
                 )
+                if (state?.hold != null && state.saying.isNotBlank()) GlassButton(Icons.Rounded.ArrowUpward, "Enviar ya", ConversationMode::sendNow)
                 GlassButton(Icons.Rounded.Close, "Terminar", onCancel)
             }
         }

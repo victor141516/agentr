@@ -32,8 +32,12 @@ class ToolRegistry {
 
     fun byName(name: String): AgentTool? = index[name]
 
-    /** The tools sent to the model: the user's choice, then safe mode's (its own tools only when it is on). */
-    fun enabled(settings: AppSettings): List<AgentTool> = all.filter {
+    /**
+     * The tools sent to the model: the user's choice, then safe mode's (its own tools only when it is on).
+     * [talking]: the conversation is in the voice conversation mode, which has a tool of its own.
+     */
+    fun enabled(settings: AppSettings, talking: Boolean = false): List<AgentTool> = all.filter {
+        (talking || it.name != com.agentr.tools.interaction.LET_USER_TALK) &&
         settings.isToolEnabled(it.name) && (settings.memoryEnabled || it.category != ToolCategory.MEMORY) &&
             com.agentr.safety.SafePolicy.visible(it.name, settings.safeMode) && (it.name != "propose_plan" || settings.safeModePlan)
     }

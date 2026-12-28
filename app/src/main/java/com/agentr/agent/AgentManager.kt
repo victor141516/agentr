@@ -398,7 +398,7 @@ class AgentManager(private val graph: AppGraph) {
                 graph.conversations.get(id) ?: return
                 val activeMethod = settings.authMethod ?: method
                 val model = settings.modelFor(activeMethod)
-                val tools = graph.tools.enabled(settings)
+                val tools = graph.tools.enabled(settings, talking = com.agentr.voice.ConversationMode.isActive(id))
                 if (compactor.shouldCompact(id, settings, activeMethod, model)) {
                     compactWithStatus(id, activeMethod, model, settings, ContextCompactor.Mode.AUTO)
                 }

@@ -21,10 +21,10 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.takeWhile
+import kotlinx.coroutines.flow.update
 import com.agentr.agent.AgentManager
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
-import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
 
 /**
@@ -35,6 +35,9 @@ import kotlinx.coroutines.selects.select
  * - SPEAKING: the agent stops talking and the phrase is sent (barge-in); the tools still running keep going.
  * - THINKING (the agent works): the phrase is queued for after the agent's current step (like the chat's queue
  *   button); several phrases join into one queued message.
+ *
+ * With a [TalkHold] (the agent's let_user_talk tool) the phrases are first joined in [State.held], and only the whole
+ * message goes through that rule.
  *
  * The live transcript is [State.heard] in every phase. Runs on the app scope (it survives leaving the chat) while
  * [ConversationService] keeps the microphone allowed in the background.
@@ -52,7 +55,16 @@ object ConversationMode {
         val engine: String = "",
         /** Agent's reply of this turn as it arrives (streamed text, early sentences and the final answer). */
         val reply: String = "",
-    )
+        /** The user asked to talk with pauses: when their message is over. */
+        val hold: TalkHold? = null,
+        /** What they have said so far of the message being held. */
+        val held: String = "",
+    ) {
+        /** The whole message being said, live. */
+        val saying: String get() = joinSaid(held, heard)
+    }
+
+    private fun joinSaid(before: String, more: String) = listOf(before, more).filter { it.isNotBlank() }.joinToString(" ")
 
     private val _state = MutableStateFlow<State?>(null)
     val state: StateFlow<State?> = _state.asStateFlow()
@@ -96,11 +108,44 @@ object ConversationMode {
     val activeConversationId: String? get() = _state.value?.conversationId
 
     private const val IDLE_MS = 5 * 60_000L
+    /** Between a phrase leaving the live text and its arrival as a finished one. */
+    private const val SETTLE_MS = 500L
+
+    /** When the live text last changed, and when it last had a new word. */
+    @Volatile private var lastTextAt = 0L
+    @Volatile private var lastWordAt = 0L
+    /** "Send now" was tapped with a phrase still being said. */
+    @Volatile private var sendRequested = false
+
+    /** Sets (or removes, with null) how the user's messages end; false when the mode is not on in [conversationId]. */
+    fun setHold(conversationId: String, hold: TalkHold?): Boolean {
+        if (!isActive(conversationId)) return false
+        update { it.copy(hold = hold) }
+        return true
+    }
+
+    /** Sends the message being held without waiting for its phrase. */
+    fun sendNow() {
+        if (_state.value?.saying.isNullOrBlank()) return
+        sendRequested = true
+        mic?.segment?.takeIf { mic?.text?.value?.isNotBlank() == true }?.finishNow()
+    }
+
+    /** Takes the held message out, once; a hold for a single message goes with it. */
+    private fun takeHeld(): String {
+        var message = ""
+        _state.update { s ->
+            message = s?.held.orEmpty()
+            s?.copy(held = "", hold = s.hold?.takeIf { it.everyMessage })
+        }
+        return message
+    }
     private val STOP_WORDS = setOf("para", "parar", "terminar", "termina", "fin", "salir", "adios", "stop", "basta")
 
     fun start(context: Context, graph: AppGraph, conversationId: String) {
         stop(null)
         usingScreen.value = false
+        sendRequested = false
         val engine = pickEngine(graph)
         _state.value = State(conversationId, Phase.LISTENING, engine = engine.label)
         ConversationService.start(context)
@@ -154,7 +199,7 @@ object ConversationMode {
     }
 
     private inline fun update(change: (State) -> State) {
-        _state.value?.let { _state.value = change(it) }
+        _state.update { s -> s?.let { change(it) } }
     }
 
     // ---- The loop ----------------------------------------------------------------------------------------------
@@ -168,7 +213,39 @@ object ConversationMode {
     private suspend fun run(context: Context, graph: AppGraph, conversationId: String, session: VoiceInput.Session) {
         // Phrases to send as the next turn (barge-ins and phrases said while idle land here).
         val next = Channel<String>(Channel.UNLIMITED)
+
+        /** A whole message of the user, according to what the agent is doing. */
+        suspend fun deliver(message: String) {
+            when (_state.value?.phase) {
+                Phase.THINKING -> {
+                    VoiceTrace.mark("queued_voice", message)
+                    val before = graph.agent.pending.value[conversationId]
+                    graph.agent.queue(conversationId, if (before.isNullOrBlank()) message else "$before\n\n$message")
+                }
+                Phase.SPEAKING -> {
+                    VoiceTrace.mark("barge_in", message)
+                    ReadAloud.stop()
+                    next.send(message)
+                }
+                else -> next.send(message)
+            }
+        }
+
+        suspend fun release(why: String) {
+            val message = takeHeld()
+            sendRequested = false
+            if (message.isBlank()) return
+            VoiceTrace.mark("hold_release", why)
+            deliver(message)
+        }
+
         kotlinx.coroutines.coroutineScope {
+            launch {
+                session.text.collect { t ->
+                    lastTextAt = System.currentTimeMillis()
+                    if (t.isNotBlank()) lastWordAt = lastTextAt
+                }
+            }
             // The one rule for everything the user says.
             launch {
                 for (phrase in session.phrases) {
@@ -176,26 +253,37 @@ object ConversationMode {
                     // The agent's own voice never gets here: call audio lets the platform echo canceller remove it.
                     val clean = phrase.trim()
                     if (clean.isEmpty()) continue
-                    if (normalizeName(clean).trim(' ', '.', '!', '¡') in STOP_WORDS) {
+                    val s = _state.value ?: return@launch
+                    // Inside a held message a lone "para" is just a pause after that word.
+                    if (s.held.isBlank() && normalizeName(clean).trim(' ', '.', '!', '¡') in STOP_WORDS) {
                         finish("Modo conversación terminado")
                         return@launch
                     }
-                    when (_state.value?.phase) {
-                        Phase.THINKING -> {
-                            VoiceTrace.mark("queued_voice", clean)
-                            val before = graph.agent.pending.value[conversationId]
-                            graph.agent.queue(conversationId, if (before.isNullOrBlank()) clean else "$before\n\n$clean")
-                        }
-                        Phase.SPEAKING -> {
-                            VoiceTrace.mark("barge_in", clean)
-                            ReadAloud.stop()
-                            next.send(clean)
-                        }
-                        else -> next.send(clean)
+                    if (s.hold == null && s.held.isBlank()) {
+                        deliver(clean)
+                        continue
                     }
+                    update { it.copy(held = joinSaid(it.held, clean)) }
+                    val held = _state.value ?: return@launch
+                    if (sendRequested || held.hold == null || held.hold.releasedBy(held.held)) release("frase")
+                    else VoiceTrace.mark("held", clean)
                 }
                 // The microphone failed for good.
                 finish("Modo conversación detenido: no se pudo usar el micrófono")
+            }
+            // A held message also ends by hand, or after a long silence.
+            launch {
+                while (true) {
+                    delay(250)
+                    val s = _state.value ?: return@launch
+                    val now = System.currentTimeMillis()
+                    if (session.text.value.isNotBlank() || now - lastTextAt < SETTLE_MS) continue
+                    when {
+                        s.held.isBlank() -> sendRequested = false
+                        s.hold == null || sendRequested -> release("a mano")
+                        now - lastWordAt >= s.hold.timeoutMs -> release("tiempo máximo")
+                    }
+                }
             }
             // While the agent speaks, words from the transcription mean the user is talking: stop the voice at once. Noise
             // alone never does.
@@ -212,23 +300,15 @@ object ConversationMode {
             while (true) {
                 setPhase(Phase.LISTENING)
                 VoiceTrace.newTurn("motor: ${session.engine.label}")
-                beep()
-                // Wait for what comes first: the user's phrase, a finished background job, or a long silence.
+                if (_state.value?.held.isNullOrBlank()) beep()
+                // Wait for what comes first: the user's message, a finished background job, or a long silence.
                 val item: Next = kotlinx.coroutines.coroutineScope {
-                    val jobs = async {
-                        while (true) {
-                            val done = ShellJobs.unreported(conversationId)
-                            if (done.isNotEmpty()) return@async done
-                            delay(500)
-                        }
-                        @Suppress("UNREACHABLE_CODE") emptyList<ShellJob>()
-                    }
+                    val other = async { jobsOrIdle(conversationId, session) }
                     val picked: Next = select {
                         next.onReceive { Next.Say(it) }
-                        jobs.onAwait { Next.Jobs(it) }
-                        onTimeout(IDLE_MS) { Next.Say("") }
+                        other.onAwait { it }
                     }
-                    jobs.cancel()
+                    other.cancel()
                     picked
                 }
                 when (item) {
@@ -249,6 +329,19 @@ object ConversationMode {
         }
     }
 
+    /** Finished background jobs, or an empty phrase after a long silence; never while the user is saying something. */
+    private suspend fun jobsOrIdle(conversationId: String, session: VoiceInput.Session): Next {
+        val since = System.currentTimeMillis()
+        while (true) {
+            if (session.text.value.isBlank() && _state.value?.held.isNullOrBlank()) {
+                val done = ShellJobs.unreported(conversationId)
+                if (done.isNotEmpty()) return Next.Jobs(done)
+                if (System.currentTimeMillis() - maxOf(since, lastTextAt) > IDLE_MS) return Next.Say("")
+            }
+            delay(500)
+        }
+    }
+
     /** Sends [message], follows the agent until it finishes and reads the reply aloud while it is written (interruptible). */
     private suspend fun turn(context: Context, graph: AppGraph, conversationId: String, message: String, shown: String) {
         update { it.copy(phase = Phase.THINKING, said = shown, reply = "") }
@@ -266,8 +359,16 @@ object ConversationMode {
         // The message being written has already got the voice ready.
         var prepared = false
 
+        /** The user is in the middle of a held message: the rest of the answer stays written, not read over them. */
+        fun yieldToUser() {
+            if (interrupted || _state.value?.held.isNullOrBlank()) return
+            interrupted = true
+            if (started && ReadAloud.speaking.value == key) ReadAloud.stop()
+        }
+
         /** Opens the reading, or its next message, as soon as text starts to arrive: connecting takes most of a second. */
         suspend fun prepareVoice() {
+            yieldToUser()
             if (interrupted || prepared) return
             prepared = true
             if (started) { ReadAloud.prepare(key); return }
@@ -278,6 +379,7 @@ object ConversationMode {
         }
 
         suspend fun toVoice(everything: Boolean) {
+            yieldToUser()
             if (interrupted) return
             if (started && ReadAloud.speaking.value != key) { interrupted = true; return }
             val end = if (everything) text.length else SpeechText.completedPrefix(text.toString(), sent)

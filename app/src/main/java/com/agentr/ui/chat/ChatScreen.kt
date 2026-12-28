@@ -384,6 +384,7 @@ fun ChatScreen(
             conversation = conversationState?.takeIf { it.conversationId == conversationId },
             onEndConversation = { ConversationMode.stop(null) },
             onInterruptConversation = ConversationMode::interrupt,
+            onSendHeld = ConversationMode::sendNow,
             todo = c.todo,
             suggestion = suggestion?.text?.takeIf { s -> c.messages.lastOrNull()?.id == suggestion?.afterMessageId && run == null && !s.isBlank() },
         )
