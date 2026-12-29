@@ -42,6 +42,7 @@ class AgentrApp : Application() {
         graph.scope.launch { graph.routineScheduler.rescheduleAll() }
         graph.scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { com.agentr.skills.BundledSkills.install(this@AgentrApp) } }
         AgentOverlay.start(graph)
+        graph.audioDevices.start()
         com.agentr.agent.BackgroundNotifier.install(graph)
     }
 

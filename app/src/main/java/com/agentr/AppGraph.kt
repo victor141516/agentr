@@ -35,6 +35,8 @@ class AppGraph(val app: Application) {
 
     val settings by lazy { SettingsRepository(app, scope) }
     val credentials by lazy { CredentialStore(app) }
+    /** The audio device of dictation and the conversation mode, remembered per headset, car… */
+    val audioDevices by lazy { com.agentr.voice.AudioDevices(app) }
     /** The user's keys and passwords the agent uses by name (docs/secrets.md). */
     val secrets by lazy {
         val claude = com.agentr.secrets.SecretStore.Live(

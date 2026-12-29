@@ -3,6 +3,7 @@ package com.agentr.voice
 import android.content.Context
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import com.agentr.graph
 
 /** Where the phone's media audio goes right now. */
 object AudioRoute {
@@ -40,37 +41,46 @@ object AudioRoute {
     /**
      * Call-like audio for the conversation mode: the phone goes into communication mode and the agent's voice is
      * played as call audio, so the platform echo canceller (which uses the call path as its reference) can remove it
-     * from the microphone. The earpiece is swapped for the loudspeaker; headsets keep their own route. It lasts the whole
+     * from the microphone. It sounds on the device in use, or on the loudspeaker (never the earpiece). It lasts the whole
      * mode: nothing in it may leave or re-enter the call, since a Bluetooth headset goes silent while it switches.
      */
     fun enterCall(context: Context) {
         val am = context.getSystemService(AudioManager::class.java)
         am.mode = AudioManager.MODE_IN_COMMUNICATION
         ReadAloud.callAudio = true
+        requested = null
         routeCall(context)
     }
 
-    /** Chooses where the call sounds. Again when a headset comes or goes during the mode. */
+    /** Outputs without a microphone, so not in the selector: with the phone chosen, the voice still goes to them. */
+    private val LISTEN_ONLY = setOf(AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_HEARING_AID)
+
+    /** Id of the output asked for in this call. */
+    @Volatile private var requested: Int? = null
+
+    /** Sends the call to the device in use ([AudioDevices.current]). Again whenever that may have changed. */
     fun routeCall(context: Context) {
         val am = context.getSystemService(AudioManager::class.java)
-        // A chosen Bluetooth microphone (headset, car) carries the call both ways: route the call to it.
-        val chosen = Microphones.resolve(context, context.applicationContext.let { (it as com.agentr.AgentrApp).graph.settings.current.microphone })
-        if (chosen.bluetooth) {
-            am.availableCommunicationDevices.firstOrNull { it.type == chosen.device?.type && it.productName == chosen.device?.productName }
-                ?.let { am.setCommunicationDevice(it) }
-        }
-        val current = am.communicationDevice
-        if (current == null || current.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE) {
-            am.availableCommunicationDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
-                ?.let { am.setCommunicationDevice(it) }
-        }
-        VoiceTrace.mark("call_audio", "modo comunicación, salida: ${am.communicationDevice?.productName} (tipo ${am.communicationDevice?.type})")
+        val device = context.applicationContext.graph.audioDevices.current()
+        val outputs = am.availableCommunicationDevices
+        val targets = listOfNotNull(
+            outputs.firstOrNull { device.info != null && it.type == device.info.type && it.productName?.toString() == device.info.productName?.toString() },
+            outputs.firstOrNull { it.type in LISTEN_ONLY },
+            outputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER },
+        )
+        // Compared with what was asked for, not with am.communicationDevice: while a Bluetooth link opens, Android still
+        // answers the earpiece there. And asking twice for the same device restarts its link.
+        if (targets.isEmpty() || targets.first().id == requested) return
+        val set = targets.firstOrNull { am.setCommunicationDevice(it) }
+        requested = set?.id
+        VoiceTrace.mark("call_audio", "modo comunicación, elegido: ${device.label}, salida pedida: ${set?.productName} (tipo ${set?.type})")
     }
 
     /** Undoes [enterCall]. */
     fun exitCall(context: Context) {
         val am = context.getSystemService(AudioManager::class.java)
         ReadAloud.callAudio = false
+        requested = null
         am.clearCommunicationDevice()
         am.mode = AudioManager.MODE_NORMAL
     }

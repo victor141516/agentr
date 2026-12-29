@@ -58,6 +58,7 @@ class CarAssistantService : MediaBrowserServiceCompat() {
         if (ConversationMode.state.value != null) { ConversationMode.interrupt(); return }
         val graph = applicationContext.graph
         val id = graph.conversations.create(title = "En el coche").id
+        graph.audioDevices.startedInCar()
         CarMode.active = true
         ConversationMode.start(applicationContext, graph, id)
     }

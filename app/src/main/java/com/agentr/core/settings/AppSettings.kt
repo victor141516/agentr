@@ -101,11 +101,6 @@ data class AppSettings(
     /** Speech-to-text used for dictation (chat microphone and the floating bubble). */
     val voiceEngine: VoiceEngine = VoiceEngine.SYSTEM,
     /**
-     * Microphone chosen for dictation and the conversation mode, as "type|name" (AudioDeviceInfo type and product
-     * name, stable across reconnections). Empty = the phone's own. When it is not connected the phone's is used.
-     */
-    val microphone: String = "",
-    /**
      * Safe mode (docs/safe-mode.md): the agent with the tools never reads untrusted content (web, messages, other
      * people's files, the screen); a tool-less quarantined model reads it; outputs are checked in code and confirmed.
      */

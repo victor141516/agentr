@@ -396,8 +396,8 @@ private fun Modifier.acceptSuggestionOnDoubleTap(enabled: Boolean, onAccept: () 
     }
 
 /**
- * The dictation button. A long press opens the list of connected microphones to choose the one used by dictation
- * and the conversation mode; with the Android engine (which cannot pick one) it only explains that.
+ * The dictation button. A long press opens the list of connected audio devices to choose the one used by dictation
+ * (microphone) and the conversation mode (microphone and voice); with the Android engine (which cannot pick one) it only explains that.
  */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
@@ -405,8 +405,7 @@ private fun MicButton(onVoice: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val graph = context.graph
     val settings by graph.settings.settings.collectAsStateWithLifecycle()
-    var menu by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<List<com.agentr.voice.Microphones.Mic>?>(null) }
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var menu by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<List<com.agentr.voice.AudioDevices.Device>?>(null) }
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     Box {
         Box(
@@ -416,17 +415,17 @@ private fun MicButton(onVoice: () -> Unit) {
                 .clip(androidx.compose.foundation.shape.CircleShape)
                 .combinedClickable(
                     onClickLabel = "Dictar por voz",
-                    onLongClickLabel = "Elegir micrófono",
+                    onLongClickLabel = "Elegir dispositivo de audio",
                     onClick = onVoice,
                     onLongClick = {
                         haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                         val engine = settings.voiceEngine
                         if (engine == com.agentr.core.settings.VoiceEngine.SYSTEM) {
                             android.widget.Toast.makeText(
-                                context, "Elegir el micrófono no está disponible con el motor de transcripción ${engine.label}", android.widget.Toast.LENGTH_LONG,
+                                context, "Elegir el dispositivo de audio no está disponible con el motor de transcripción ${engine.label}", android.widget.Toast.LENGTH_LONG,
                             ).show()
                         } else {
-                            menu = com.agentr.voice.Microphones.available(context)
+                            menu = graph.audioDevices.available()
                         }
                     },
                 ),
@@ -434,16 +433,22 @@ private fun MicButton(onVoice: () -> Unit) {
             Icon(Icons.Rounded.Mic, contentDescription = "Dictar por voz")
         }
         androidx.compose.material3.DropdownMenu(expanded = menu != null, onDismissRequest = { menu = null }) {
-            val chosen = com.agentr.voice.Microphones.resolve(context, settings.microphone).key
-            menu?.forEach { mic ->
+            val chosen = androidx.compose.runtime.remember(menu) { graph.audioDevices.current().key }
+            Text(
+                "Dispositivo de audio",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+            menu?.forEach { device ->
                 androidx.compose.material3.DropdownMenuItem(
-                    text = { Text(mic.label) },
+                    text = { Text(device.label) },
                     leadingIcon = {
-                        androidx.compose.material3.RadioButton(selected = mic.key == chosen, onClick = null)
+                        androidx.compose.material3.RadioButton(selected = device.key == chosen, onClick = null)
                     },
                     onClick = {
                         menu = null
-                        scope.launch { graph.settings.update { it.copy(microphone = mic.key) } }
+                        graph.audioDevices.choose(device)
                     },
                 )
             }

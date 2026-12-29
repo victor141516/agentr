@@ -183,11 +183,12 @@ object VoiceInput {
         return session
     }
 
-    /** Records into [audio] until cancelled. It only reopens when the microphone changes (a headset comes or goes) or fails. */
+    /** Records into [audio] until cancelled. It only reopens when the device changes (chosen by the user, or a headset comes or goes) or fails. */
     private suspend fun keepMicOpen(context: Context, graph: AppGraph, audio: Channel<ByteArray>) {
         var failures = 0
         while (true) {
             val opened = MicRecorder.device(graph)?.id
+            AudioRoute.routeCall(context)
             var asked = 0
             var changed = 0
             try {
@@ -202,7 +203,6 @@ object VoiceInput {
                     failures = 0
                     audio.trySend(chunk)
                 }
-                AudioRoute.routeCall(context)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
