@@ -521,6 +521,7 @@ fun ChatScreen(
                     onApproval = { approved, always -> vm.respondApproval(approved, always) },
                     onAnswer = vm::answerQuestion,
                     onOpenImage = { viewerImage = File(it) },
+                    onOpenConversation = { id -> if (id != conversationId) onOpenConversation(id) },
                     extraPadding = extra,
                 )
             }
@@ -551,6 +552,7 @@ fun ChatScreen(
                         onApproval = { approved, always -> vm.respondApproval(approved, always) },
                         onAnswer = vm::answerQuestion,
                         onOpenImage = { viewerImage = File(it) },
+                    onOpenConversation = { id -> if (id != conversationId) onOpenConversation(id) },
                     )
                     androidx.compose.animation.AnimatedVisibility(
                         visible = showJump,
@@ -687,6 +689,7 @@ private fun MessageList(
     onApproval: (approved: Boolean, always: Boolean) -> Unit,
     onAnswer: (String) -> Unit,
     onOpenImage: (String) -> Unit,
+    onOpenConversation: (id: String) -> Unit,
     /** Space the glass bars take at the top and bottom: the messages scroll underneath them. */
     extraPadding: PaddingValues = PaddingValues(),
 ) {
@@ -714,6 +717,7 @@ private fun MessageList(
         val readingLive = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset > 0
         if (delta > 0 && readingLive) followScope.launch { listState.scrollBy(delta.toFloat()) }
     }
+    androidx.compose.runtime.CompositionLocalProvider(LocalOpenConversation provides onOpenConversation) {
     LazyColumn(
         state = listState,
         reverseLayout = true,
@@ -759,6 +763,7 @@ private fun MessageList(
                 is ChatItem.Images -> ImageStrip(item.paths, onOpenImage)
                 is ChatItem.Files -> FileCards(item.paths, onOpenImage)
                 is ChatItem.Shown -> ShownCard(item.box)
+                is ChatItem.Conversations -> ConversationLinkList(item.links)
                 is ChatItem.Tools -> ToolCallGroup(
                     calls = item.calls,
                     running = running,
@@ -781,6 +786,7 @@ private fun MessageList(
                 is ChatItem.Summary -> SummarySeparator(item.text, item.compactedMessages, item.encrypted)
             }
         }
+    }
     }
 }
 

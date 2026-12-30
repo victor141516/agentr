@@ -1,5 +1,6 @@
 package com.agentr.tools.history
 
+import com.agentr.core.ConversationSearch
 import com.agentr.core.model.ChatMessage
 import com.agentr.core.model.Conversation
 import com.agentr.core.model.Part
@@ -14,7 +15,6 @@ import com.agentr.tools.fail
 import com.agentr.tools.formatTime
 import com.agentr.tools.int
 import com.agentr.tools.io
-import com.agentr.tools.normalizeName
 import com.agentr.tools.ok
 import com.agentr.tools.reqStr
 import com.agentr.tools.schema
@@ -25,7 +25,7 @@ import kotlinx.coroutines.flow.first
 fun conversationTools(): List<AgentTool> =
     listOf(
         listConversations, searchConversations, readConversation, createConversation, sendToConversation,
-        renameConversation, deleteConversation,
+        renameConversation, deleteConversation, showConversations,
     )
 
 private val HISTORY = ToolCategory.CONVERSATIONS
@@ -93,7 +93,7 @@ private val searchConversations = tool(
     name = "search_conversations",
     title = "Buscar en conversaciones",
     category = HISTORY,
-    description = "Search all Agentr conversations for a word or phrase (case and accent insensitive) in titles and messages. Returns matching conversations with short snippets and message numbers; read more with read_conversation. " +
+    description = "Search all Agentr conversations for a word or phrase (case and accent insensitive) in titles, working folder names and messages. Returns matching conversations with short snippets and message numbers; read more with read_conversation, and give the user the one they wanted with show_conversations. " +
         "In safe mode, matches in not-clean conversations go into a box (ask the quarantined agent about it, e.g. which conversation id is the one you need).",
     parameters = schema {
         string("query", "Text to look for", required = true)
@@ -102,15 +102,15 @@ private val searchConversations = tool(
     },
     summary = { a -> "Buscar «${a.str("query").orEmpty().ellipsize(60)}» en las conversaciones" },
 ) { args ->
-    val query = normalizeName(args.reqStr("query"))
+    val query = ConversationSearch.fold(args.reqStr("query")).trim()
     if (query.isEmpty()) fail("The query is empty.")
     val includeTools = args.bool("include_tools") == true
     val limit = (args.int("limit") ?: 10).coerceIn(1, 50)
     val results = io {
         graph.conversations.conversations.value.asSequence().mapNotNull { c ->
-            val titleHit = normalizeName(c.title).contains(query)
+            val titleHit = query in ConversationSearch.fold(c.title) || ConversationSearch.folderOf(c)?.let { query in ConversationSearch.fold(it) } == true
             val snippets = c.messages.withIndex().mapNotNull { (index, m) ->
-                snippet(searchableText(m, includeTools), query)?.let { "#$index ${speaker(m)}: $it" }
+                ConversationSearch.snippet(searchableText(m, includeTools), query)?.let { "#$index ${speaker(m)}: $it" }
             }
             if (!titleHit && snippets.isEmpty()) null else Triple(c, titleHit, snippets)
         }.take(limit).toList()
@@ -119,7 +119,7 @@ private val searchConversations = tool(
     fun render(list: List<Triple<Conversation, Boolean, List<String>>>) = buildString {
         list.forEach { (c, titleHit, snippets) ->
             append(headline(c, reveal = true))
-            if (titleHit) append(" — title matches")
+            if (titleHit) append(" — title or folder matches")
             append('\n')
             snippets.take(3).forEach { append("  ").append(it).append('\n') }
             if (snippets.size > 3) append("  … ${snippets.size - 3} more matches\n")
@@ -174,6 +174,30 @@ private val readConversation = tool(
             boxed(headline(c, reveal = true) + "\n" + text.substringAfter('\n').trimEnd(), "read_conversation(id=${c.id})") + ".")
     }
     ok(text.trimEnd())
+}
+
+private const val MAX_CARDS = 10
+
+private val showConversations = tool(
+    name = ConversationLinks.SHOW,
+    title = "Mostrar conversación",
+    category = HISTORY,
+    description = "Show the user a card for one or more Agentr conversations in the chat, with the title, the date and your summary; " +
+        "tapping it opens that conversation. Use it when the user wants to find or go to a conversation, instead of writing its id. " +
+        "Only the ones that fit, best first (max $MAX_CARDS).",
+    parameters = schema {
+        objectArray("conversations", "One per card", required = true) {
+            string("id", "Conversation id (from list_conversations or search_conversations)", required = true)
+            string("summary", "What it is about, in one short sentence in the user's language", required = true)
+        }
+    },
+    summary = { a -> ConversationLinks.parse(a).size.let { if (it == 1) "1 conversación" else "$it conversaciones" } },
+) { args ->
+    val links = ConversationLinks.parse(args)
+    if (links.isEmpty()) fail("Give at least one conversation, with its id and a summary.")
+    if (links.size > MAX_CARDS) fail("At most $MAX_CARDS conversations.")
+    links.forEach { if (conversation(it.id).id == conversationId) fail("[${it.id}] is this conversation: the user is already in it.") }
+    ok("The user sees ${links.size} card(s) that open the conversation(s). Do not repeat their titles or ids.")
 }
 
 private val renameConversation = tool(
@@ -320,21 +344,6 @@ private fun searchableText(m: ChatMessage, includeTools: Boolean): String = m.pa
         is Part.ToolResult -> if (includeTools) part.content else ""
         is Part.Image, is Part.Reasoning -> ""
     }
-}
-
-/** A short excerpt around the first match of [query] (already normalized), or null. */
-private fun snippet(text: String, query: String): String? {
-    if (text.isBlank()) return null
-    val normalized = normalizeName(text)
-    val at = normalized.indexOf(query)
-    if (at < 0) return null
-    // Normalizing keeps the length for precomposed text; otherwise quote the normalized form.
-    val source = if (normalized.length == text.trim().length) text.trim() else normalized
-    val start = (at - 80).coerceAtLeast(0)
-    val end = (at + query.length + 80).coerceAtMost(source.length)
-    val prefix = if (start > 0) "…" else ""
-    val suffix = if (end < source.length) "…" else ""
-    return prefix + source.substring(start, end).replace('\n', ' ') + suffix
 }
 
 private fun transcriptLine(index: Int, m: ChatMessage, includeTools: Boolean): String? {

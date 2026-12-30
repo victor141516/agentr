@@ -24,6 +24,8 @@ sealed interface ChatItem {
     data class Files(override val key: String, val paths: List<String>) : ChatItem
     /** Safe mode: content shown to the user by show_to_user (the model never saw it). */
     data class Shown(override val key: String, val box: com.agentr.safety.ShownBox) : ChatItem
+    /** Conversations the agent shows with show_conversations, as cards that open them. */
+    data class Conversations(override val key: String, val links: List<com.agentr.tools.history.ConversationLink>) : ChatItem
     data class Tools(override val key: String, val calls: List<ToolCallUi>) : ChatItem
     data class Error(override val key: String, val message: String) : ChatItem
 
@@ -68,6 +70,10 @@ fun buildChatItems(
             if (files.isNotEmpty()) out += ChatItem.Files("d-${pendingCalls.first().call.id}", files)
             pendingCalls.mapNotNull { c -> c.result?.shown?.let { c.call.id to it } }
                 .forEach { (id, box) -> out += ChatItem.Shown("s-$id", box) }
+            pendingCalls.forEach { c ->
+                val links = com.agentr.tools.history.ConversationLinks.shown(c.call, c.result)
+                if (links.isNotEmpty()) out += ChatItem.Conversations("c-${c.call.id}", links)
+            }
             pendingCalls.clear()
         }
     }

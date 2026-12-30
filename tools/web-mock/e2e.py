@@ -420,6 +420,26 @@ def test_rename_pin_delete(b):
     b.wait("![...document.querySelectorAll('#list .item')].some(x => x.innerText.includes('Renombrada'))", what="deleted")
 
 
+def test_search_in_messages(b):
+    open_app(b)
+    b.type("#search", "no está cargando")
+    b.wait("document.querySelectorAll('#list .item').length === 1 && document.querySelector('#list .item').innerText.includes('Batería y pantalla')", what="found by an old message")
+    b.wait("document.querySelector('#list .item .p').innerText.includes('cargando')", what="shows where it matched")
+    b.js("document.getElementById('search').value = ''")
+    b.type("#search", "Android 17")
+    b.wait("document.getElementById('list').innerText.includes('Sin resultados')", what="tool results are not searched")
+
+
+def test_conversation_cards(b):
+    open_app(b)
+    open_conv(b, "Con tarjetas")
+    b.wait("document.querySelectorAll('#messages > .msg > .conv-link').length === 1", what="card shown by the agent")
+    assert b.js("document.querySelector('details.tool .conv-link') !== null"), "found conversations are cards too"
+    assert not b.js("document.getElementById('messages').textContent.includes('texto para el modelo')"), "cards replace the text"
+    b.click("#messages > .msg > .conv-link")
+    b.wait("document.getElementById('messages').innerText.includes('Hecho a medias.')", what="the other conversation opens")
+
+
 def test_safe_mode_marks(b):
     open_app(b)
     item = "[...document.querySelectorAll('#list .item')].find(x => x.innerText.includes('%s'))"

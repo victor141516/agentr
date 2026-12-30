@@ -230,7 +230,10 @@ private fun ResultSection(call: Part.ToolCall, result: Part.ToolResult, onOpenIm
             }
         }
     }
-    if (body.isNotBlank()) {
+    val links = remember(call.id, result.content) { com.agentr.tools.history.ConversationLinks.of(call, result) }
+    if (links.isNotEmpty()) ConversationLinkList(links)
+    val cardsOnly = links.isNotEmpty() && com.agentr.tools.history.ConversationLinks.replaceText(call.name)
+    if (body.isNotBlank() && !cardsOnly) {
         var showAll by rememberSaveable(call.id) { mutableStateOf(false) }
         val lines = body.lines()
         val long = lines.size > PREVIEW_LINES || body.length > PREVIEW_CHARS

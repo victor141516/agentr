@@ -56,7 +56,7 @@ import com.agentr.ui.components.relativeTime
 @Composable
 fun ConversationCard(
     conversation: Conversation,
-    preview: String,
+    preview: androidx.compose.ui.text.AnnotatedString,
     run: LiveRun?,
     /** It has a scheduled task still waiting to run. */
     scheduled: Boolean,

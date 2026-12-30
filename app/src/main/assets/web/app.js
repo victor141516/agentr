@@ -22,6 +22,7 @@ const state = {
   todoOpen: false,
   ws: null,
   query: '',
+  hits: null,         // search results [{id, snippet}]; null = not searching
 };
 
 // ---- Helpers ----------------------------------------------------------------------------------------------
@@ -205,21 +206,32 @@ function onEvent(ev) {
 async function loadList() {
   try { state.list = await api('/api/conversations'); } catch (e) { return; }
   renderList();
+  if (state.query.trim()) runSearch();
+}
+
+/** The phone searches: titles, folder names and what was said, never tool calls. */
+async function runSearch() {
+  const q = state.query.trim();
+  let hits = null;
+  if (q) { try { hits = await api('/api/search?q=' + encodeURIComponent(q)); } catch (e) { return; } }
+  if (q !== state.query.trim()) return;
+  state.hits = hits;
+  renderList();
 }
 
 function renderList() {
-  const q = state.query.trim().toLowerCase();
-  const items = state.list.filter((c) => !q || c.title.toLowerCase().includes(q) || c.preview.toLowerCase().includes(q));
+  const hits = state.hits && new Map(state.hits.map((h) => [h.id, h.snippet]));
+  const items = state.list.filter((c) => !hits || hits.has(c.id));
   const pinned = items.filter((c) => c.pinned), rest = items.filter((c) => !c.pinned);
   const row = (c) => `<div class="item ${state.current && state.current.id === c.id ? 'active' : ''}" data-id="${esc(c.id)}">
       <div class="t">${c.running ? '<i class="spin"></i>' : ''}${c.pinned ? ICON.pin : ''}${safeIcon(c)}<span>${esc(c.title)}</span><span class="muted small" style="margin-left:auto">${ago(c.updatedAt)}</span></div>
-      <div class="p">${esc(c.preview)}</div></div>`;
+      <div class="p">${esc((hits && hits.get(c.id)) || c.preview)}</div></div>`;
   let html = '';
   if (pinned.length && rest.length) html += '<div class="section">Fijadas</div>';
   html += pinned.map(row).join('');
   if (pinned.length && rest.length) html += '<div class="section">Recientes</div>';
   html += rest.map(row).join('');
-  $('list').innerHTML = html || '<div class="muted small" style="padding:12px">Sin conversaciones</div>';
+  $('list').innerHTML = html || `<div class="muted small" style="padding:12px">${hits ? 'Sin resultados' : 'Sin conversaciones'}</div>`;
   $('list').querySelectorAll('.item').forEach((el) => el.onclick = () => { closeSettings(); openConversation(el.dataset.id); $('sidebar').classList.remove('open'); });
 }
 
@@ -262,6 +274,7 @@ function renderChat(scroll) {
   $('composer').classList.remove('hidden');
   $('messages').innerHTML = c.messages.map(renderMessage).join('') + '<div id="live"></div>';
   $('messages').querySelectorAll('img.att').forEach((img) => img.onclick = () => view(img.src));
+  $('messages').querySelectorAll('.conv-link').forEach((el) => el.onclick = () => openConversation(el.dataset.id));
   addSpeakButtons();
   renderLive();
   renderComposerState();
@@ -296,9 +309,12 @@ function renderTool(t) {
   // Safe mode: content shown to the user that the agent never read (already sanitized on the phone).
   const shown = r && r.shown ? `<div class="shown dirty-box"><div class="shown-title">${ICON.warn} ${esc(r.shown.title)}</div><div class="text">${md(r.shown.text)}</div>
     <div class="muted small">Contenido no fiable (en amarillo). El agente no lo ha leído; los enlaces se han quitado.</div></div>` : '';
+  // Conversations: shown by the agent they stay in the chat; found by a tool they replace its text.
+  const links = ((r && r.conversations) || []).map((c) => `<button class="conv-link" data-id="${esc(c.id)}"><b>${esc(c.title)}</b>${c.detail ? `<span>${esc(c.detail)}</span>` : ''}<span class="muted small">${ago(c.updatedAt)}</span></button>`).join('');
+  const fixed = t.name === 'show_conversations' ? links : '';
   return `<details class="tool"><summary><span class="name">${esc(t.title)}</span><span class="sum">${esc(t.summary)}</span>${st}</summary>
     <div class="body"><div class="label">Argumentos</div><pre>${esc(args)}</pre>
-    ${r ? `<div class="label">Resultado</div><pre${r.dirty ? ' class="dirty-box"' : ''}>${esc(r.content)}</pre>` : ''}</div></details>${imgs ? `<div class="tool-media">${imgs}</div>` : ''}${files}${shown}`;
+    ${r ? `<div class="label">Resultado</div>${fixed ? '' : links}${links && r.cardsOnly ? '' : `<pre${r.dirty ? ' class="dirty-box"' : ''}>${esc(r.content)}</pre>`}` : ''}</div></details>${imgs ? `<div class="tool-media">${imgs}</div>` : ''}${files}${shown}${fixed}`;
 }
 
 function renderLive() {
@@ -487,7 +503,8 @@ $('act-delete').onclick = async () => {
   ['act-pin', 'act-rename', 'act-delete'].forEach((x) => $(x).classList.add('hidden'));
   loadList();
 };
-$('search').oninput = () => { state.query = $('search').value; renderList(); };
+let searchTimer = null;
+$('search').oninput = () => { state.query = $('search').value; clearTimeout(searchTimer); searchTimer = setTimeout(runSearch, 200); };
 $('toggle-side').onclick = () => $('sidebar').classList.toggle('open');
 $('logout').onclick = async () => { await api('/api/logout', {}).catch(() => {}); location.reload(); };
 

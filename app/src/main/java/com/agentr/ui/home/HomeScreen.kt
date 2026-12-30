@@ -83,6 +83,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.agentr.AppGraph
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.font.FontWeight
+import com.agentr.core.ConversationSearch
 import com.agentr.core.stripMarkdown
 import com.agentr.core.model.Conversation
 import com.agentr.core.model.Part
@@ -94,7 +99,8 @@ import com.agentr.ui.components.shareConversation
 import com.agentr.ui.components.toolDisplay
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.text.Normalizer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private data class Example(val icon: ImageVector, val prompt: String)
 
@@ -158,12 +164,19 @@ fun HomeScreen(
         com.agentr.agent.ConversationRoutines.waiting(routines, graph.routineScheduler::nextRun)
     }
     val previews = remember(conversations) { conversations.associate { it.id to previewOf(graph, it) } }
-    val visible = remember(conversations, query, hidden.toList()) {
-        val q = normalize(query.trim())
-        conversations.filter { c ->
-            c.id !in hidden && (q.isEmpty() || normalize(c.title).contains(q) || c.messages.any { m -> normalize(m.text).contains(q) })
-        }
+    val searchFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val searched = query.trim()
+    val lastHits by produceState<Map<String, ConversationSearch.Hit>?>(null, searched, conversations) {
+        if (searched.isEmpty()) { value = null; return@produceState }
+        delay(150)
+        value = withContext(Dispatchers.Default) { ConversationSearch.search(conversations, searched).associateBy { it.conversation.id } }
     }
+    // Null: not searching, or the first results are on their way.
+    val hits = lastHits.takeIf { searched.isNotEmpty() }
+    val visible = remember(conversations, hits, hidden.toList()) {
+        conversations.filter { c -> c.id !in hidden && (hits == null || c.id in hits) }
+    }
+    val matchStyle = SpanStyle(color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
 
     fun requestDelete(c: Conversation) {
         dialog = null
@@ -190,6 +203,14 @@ fun HomeScreen(
             AppTopBar(
                 title = { Text("Agentr") },
                 actions = {
+                    if (conversations.isNotEmpty()) AppIconButton(onClick = {
+                        scope.launch {
+                            listState.scrollToItem((if (webRemote != null) 1 else 0) + (if (needsAuth) 1 else 0))
+                            runCatching { searchFocus.requestFocus() }
+                        }
+                    }) {
+                        Icon(Icons.Rounded.Search, contentDescription = "Buscar conversaciones")
+                    }
                     AppIconButton(onClick = {
                         if (WebRemote.isOn) WebRemote.stop(context)
                         else runCatching { WebRemote.start(context, graph) }
@@ -253,9 +274,9 @@ fun HomeScreen(
                 }
             } else {
                 item(key = "search") {
-                    SearchField(query, onQueryChange = { query = it }, modifier = Modifier.padding(bottom = 8.dp))
+                    SearchField(query, onQueryChange = { query = it }, modifier = Modifier.padding(bottom = 8.dp).focusRequester(searchFocus))
                 }
-                if (visible.isEmpty()) {
+                if (visible.isEmpty() && hits != null) {
                     item(key = "noResults") { NoResults(query) }
                 }
                 val showSections = query.isBlank() && visible.any { it.pinned } && visible.any { !it.pinned }
@@ -268,7 +289,7 @@ fun HomeScreen(
                     item(key = c.id) {
                         ConversationCard(
                             conversation = c,
-                            preview = previews[c.id].orEmpty(),
+                            preview = hits?.get(c.id)?.let { matchOf(it, searched, matchStyle) } ?: AnnotatedString(previews[c.id].orEmpty()),
                             run = runs[c.id],
                             scheduled = c.id in scheduled,
                             now = now,
@@ -455,8 +476,18 @@ private fun EmptyState(onExample: (String) -> Unit, modifier: Modifier = Modifie
     }
 }
 
-private fun normalize(s: String): String =
-    Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "")
+/** Where a search matched, with the words found highlighted; null when it was only the title. */
+private fun matchOf(hit: ConversationSearch.Hit, query: String, style: SpanStyle): AnnotatedString? {
+    val text = when {
+        hit.snippet != null -> (if (hit.fromUser) "Tú: " else "") + hit.snippet.stripMarkdown()
+        hit.folder != null -> "Carpeta: ${hit.folder}"
+        else -> return null
+    }
+    val q = ConversationSearch.fold(query).trim()
+    val at = ConversationSearch.fold(text).indexOf(q)
+    return if (at < 0) AnnotatedString(text)
+    else AnnotatedString(text, listOf(AnnotatedString.Range(style, at, (at + q.length).coerceAtMost(text.length))))
+}
 
 /** One-line preview of the last visible message. */
 private fun previewOf(graph: AppGraph, c: Conversation): String {

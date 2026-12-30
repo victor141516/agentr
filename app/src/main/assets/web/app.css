@@ -197,3 +197,8 @@ mark.dirty { background: var(--dirty-mark); color: inherit; border-radius: 3px; 
 /* request_secret's field: masked like a password, but it takes several lines (private keys). */
 .secret { width: 100%; box-sizing: border-box; margin: 8px 0 4px; padding: 8px 10px; resize: none; -webkit-text-security: disc;
   background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+
+/* A conversation as a card that opens it. */
+.conv-link { display: flex; flex-direction: column; gap: 2px; width: 100%; max-width: 480px; margin: 6px 0; padding: 10px 14px; text-align: left; cursor: pointer;
+  background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 10px; font: inherit; }
+.conv-link:hover { border-color: var(--muted); }

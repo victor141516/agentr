@@ -498,7 +498,7 @@ object ConversationMode {
 
     /** Message sent on the user's behalf when background jobs finish. */
     private fun jobNotice(jobs: List<ShellJob>): String = buildString {
-        append("[Aviso automático de Agentr, no lo ha dicho el usuario] Han terminado trabajos de shell en segundo plano: ")
+        append(com.agentr.core.ConversationSearch.AUTOMATIC + " Han terminado trabajos de shell en segundo plano: ")
         append(jobs.joinToString("; ") { "${it.id} (${it.status()}, `${it.command.take(80)}`)" })
         append(". Revisa su salida con shell_output y cuéntale al usuario el resultado en una o dos frases.")
     }

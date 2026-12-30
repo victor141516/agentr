@@ -200,10 +200,17 @@ def seed():
         message("user", [text_part("Enséñame una tabla y código")]),
         message("assistant", [text_part(LONG)]),
     ], updated=now_ms() - 86_400_000)
-    create("Con lista de tareas", [message("user", [text_part("Compila e instala")]),
+    target = create("Con lista de tareas", [message("user", [text_part("Compila e instala")]),
                                    message("assistant", [text_part("Hecho a medias.")])],
            todo=[{"text": "Compilar", "status": "done"}, {"text": "Instalar", "status": "in_progress"},
                  {"text": "Probar", "status": "pending"}], updated=now_ms() - 7_200_000)
+    card = {"id": target, "title": "Con lista de tareas", "updatedAt": now_ms() - 7_200_000}
+    create("Con tarjetas", [message("user", [text_part("Busca la de compilar")]), message("assistant", [
+        tool_part("search_conversations", "Buscar en conversaciones", "Buscar «compila»", {"query": "compila"},
+                  {**result("[id] texto para el modelo"), "cardsOnly": True, "conversations": [{**card, "detail": "Compila e instala"}]}),
+        tool_part("show_conversations", "Mostrar conversación", "1 conversación", {},
+                  {**result("The user sees 1 card(s)."), "cardsOnly": False, "conversations": [{**card, "detail": "Compilar e instalar la app"}]}),
+        text_part("Es esta.")])], updated=now_ms() - 90_000_000)
 
 
 LONG = """## Resumen
@@ -593,6 +600,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if u.path == "/api/conversations":
             with lock:
                 return self.reply(200, listing())
+        if u.path == "/api/search":
+            q = parse_qs(u.query).get("q", [""])[0].strip().lower()
+            hits = []
+            with lock:
+                for c in conversations.values():
+                    texts = [p["text"] for m in c["messages"] for p in m["parts"] if p["type"] == "text"]
+                    said = next((t for t in reversed(texts) if q in t.lower()), None)
+                    if q and (said or q in c["title"].lower()):
+                        hits.append({"id": c["id"], "snippet": (said or "")[:160]})
+            return self.reply(200, hits)
         if u.path.startswith("/api/conversations/"):
             cid = u.path.split("/")[3]
             with lock:

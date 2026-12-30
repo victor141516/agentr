@@ -43,7 +43,7 @@ object BackgroundNotifier {
         if (ConversationMode.activeConversationId == conversationId) return
         tasks.forEach { it.markSeen() }
         val text = buildString {
-            append("[Aviso automático de Agentr, no lo ha dicho el usuario] Ha terminado trabajo en segundo plano: ")
+            append(com.agentr.core.ConversationSearch.AUTOMATIC + " Ha terminado trabajo en segundo plano: ")
             append(tasks.joinToString("; ") { "${it.task.id} (${it.outcome}; ${it.task.title})" })
             append(". Revisa el resultado con ${tasks.map { it.tool }.distinct().joinToString(" / ")} ")
             append("(usa filter o tail_lines para que sea breve) y cuéntale al usuario cómo ha ido en una o dos frases.")

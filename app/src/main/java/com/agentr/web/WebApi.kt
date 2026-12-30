@@ -8,6 +8,7 @@ import com.agentr.agent.LiveRun
 import com.agentr.core.AppJson
 import com.agentr.core.model.ChatMessage
 import com.agentr.core.model.Conversation
+import com.agentr.tools.history.ConversationLinks
 import com.agentr.core.model.Part
 import com.agentr.core.model.Role
 import com.agentr.ui.components.toolDisplay
@@ -40,6 +41,7 @@ import java.io.File
  *  GET  /                      the web app
  *  POST /api/hello             asks to connect (creates a pending session + phone prompt) or reports the status
  *  GET  /api/conversations     list
+ *  GET  /api/search?q=…        conversations that contain a text → [{id, snippet}]
  *  POST /api/conversations     new conversation → {id}
  *  GET  /api/conversations/ID  full conversation (messages, todo, run, suggestion)
  *  POST /api/conversations/ID/{send,stop,queue,unqueue,approve,answer,rename,pin,delete,draft}
@@ -65,6 +67,7 @@ class WebApi(private val context: Context, private val graph: AppGraph) {
         val parts = r.path.removePrefix("/api/").split('/').filter { it.isNotEmpty() }
         return when {
             parts == listOf("conversations") && r.method == "GET" -> HttpResponse.json(conversationList().toString())
+            parts == listOf("search") -> HttpResponse.json(searchJson(r.query["q"].orEmpty()).toString())
             parts == listOf("conversations") && r.method == "POST" -> {
                 val c = graph.conversations.create()
                 HttpResponse.json(buildJsonObject { put("id", c.id) }.toString())
@@ -243,6 +246,15 @@ class WebApi(private val context: Context, private val graph: AppGraph) {
         }
     }
 
+    private fun searchJson(query: String): JsonArray = buildJsonArray {
+        com.agentr.core.ConversationSearch.search(graph.conversations.conversations.value, query).forEach { h ->
+            add(buildJsonObject {
+                put("id", h.conversation.id)
+                put("snippet", h.snippet?.let { (if (h.fromUser) "Tú: " else "") + it } ?: h.folder?.let { "Carpeta: $it" }.orEmpty())
+            })
+        }
+    }
+
     private fun preview(c: Conversation): String {
         val last = c.messages.lastOrNull { (it.role == Role.USER || it.role == Role.ASSISTANT) && it.text.isNotBlank() } ?: return ""
         return (if (last.role == Role.USER) "Tú: " else "") + last.text.replace(Regex("\\s+"), " ").take(160)
@@ -319,6 +331,16 @@ class WebApi(private val context: Context, private val graph: AppGraph) {
                 putJsonArray("files") { result.files.forEach { add(JsonPrimitive(it)) } }
                 result.shown?.let { s -> putJsonObject("shown") { put("title", s.title); put("text", s.text) } }
                 if (call.name == "read_box" && !result.isError) put("dirty", true)
+                val links = ConversationLinks.shown(call, result).ifEmpty { ConversationLinks.of(call, result) }
+                if (links.isNotEmpty()) {
+                    put("cardsOnly", ConversationLinks.replaceText(call.name))
+                    putJsonArray("conversations") {
+                        links.forEach { l ->
+                            val c = graph.conversations.get(l.id) ?: return@forEach
+                            add(buildJsonObject { put("id", c.id); put("title", c.title); put("updatedAt", c.updatedAt); put("detail", l.detail) })
+                        }
+                    }
+                }
             }
         }
     }
