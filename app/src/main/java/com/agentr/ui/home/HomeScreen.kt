@@ -296,6 +296,13 @@ fun HomeScreen(
                             onOpen = { onOpenConversation(c.id) },
                             onRename = { dialog = HomeDialog.Rename(c) },
                             onTogglePin = { graph.conversations.setPinned(c.id, !c.pinned) },
+                            onClone = {
+                                scope.launch {
+                                    val copy = withContext(Dispatchers.IO) { graph.conversations.duplicate(c.id) } ?: return@launch
+                                    val r = snackbar.showSnackbar("Creada «${copy.title}»", actionLabel = "Abrir", duration = SnackbarDuration.Short)
+                                    if (r == SnackbarResult.ActionPerformed) onOpenConversation(copy.id)
+                                }
+                            },
                             onExport = { shareConversation(context, c) },
                             onDelete = { dialog = HomeDialog.Delete(c) },
                             modifier = Modifier.animateItem(),
@@ -493,7 +500,7 @@ private fun matchOf(hit: ConversationSearch.Hit, query: String, style: SpanStyle
 private fun previewOf(graph: AppGraph, c: Conversation): String {
     val last = c.messages.lastOrNull { it.role == Role.USER || it.role == Role.ASSISTANT } ?: return ""
     val prefix = if (last.role == Role.USER) "Tú: " else ""
-    val text = last.text.trim()
+    val text = com.agentr.agent.SideChats.visibleText(last).trim()
     val body = when {
         text.isNotEmpty() -> text.stripMarkdown().replace(Regex("\\s+"), " ")
         last.error != null -> "Error: ${last.error}"

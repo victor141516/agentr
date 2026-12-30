@@ -38,6 +38,20 @@ data class Conversation(
      * on or off only affects new conversations.
      */
     val safeMode: Boolean = false,
+    /** Conversations the user had in parallel with a copy of the agent ("BTW"); its agent only reads the delivered ones. */
+    val sideChats: List<SideChat> = emptyList(),
+)
+
+/** A side conversation: see com.agentr.agent.SideChats. */
+@Serializable
+data class SideChat(
+    val id: String,
+    /** Last message of the main conversation when it started: what comes later is unknown to it. */
+    val afterMessageId: String,
+    val createdAt: Long,
+    val messages: List<ChatMessage> = emptyList(),
+    /** Its last message the main agent has been given; null = never delivered. */
+    val deliveredUpTo: String? = null,
 )
 
 @Serializable
@@ -65,6 +79,8 @@ data class ChatMessage(
     /** Error shown under an assistant message when the turn failed. */
     val error: String? = null,
     val usage: Usage? = null,
+    /** This user message hands a side conversation to the agent: the chat shows a reference to it, not its text. */
+    val sideChatId: String? = null,
 ) {
     val text: String get() = parts.filterIsInstance<Part.Text>().joinToString("\n") { it.text }
 }

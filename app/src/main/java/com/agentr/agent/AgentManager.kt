@@ -174,14 +174,55 @@ class AgentManager(private val graph: AppGraph) {
 
     /** Inserts the queued message into the conversation as a user message (between steps of the agent). */
     private fun deliverPending(conversationId: String): Boolean {
+        val sides = takeSideDeliveries(conversationId)
+        if (sides.isNotEmpty()) {
+            sides.forEach { appendSideChat(conversationId, it) }
+            _replyEvents.tryEmit(ReplyEvent.UserMessage(conversationId))
+            graph.safety.newTask(conversationId)
+        }
         val text = synchronized(jobs) {
             _pending.value[conversationId]?.also { _pending.update { it - conversationId } }
-        } ?: return false
+        } ?: return sides.isNotEmpty()
         val message = ChatMessage(UUID.randomUUID().toString(), Role.USER, listOf(Part.Text(graph.secrets.hide(text))), System.currentTimeMillis())
         graph.conversations.update(conversationId) { c -> c.copy(messages = c.messages + message) }
         _replyEvents.tryEmit(ReplyEvent.UserMessage(conversationId))
         graph.safety.newTask(conversationId)
         return true
+    }
+
+    private val _sideDeliveries = MutableStateFlow<Map<String, List<String>>>(emptyMap())
+
+    /** Side conversations waiting for the agent to finish its current step, by conversation. */
+    val sideDeliveries: StateFlow<Map<String, List<String>>> = _sideDeliveries.asStateFlow()
+
+    /** Gives the agent a side conversation, as a message of the user: now, or after the current step if it is working. */
+    fun deliverSideChat(conversationId: String, sideId: String) {
+        synchronized(jobs) {
+            if (isRunning(conversationId)) {
+                _sideDeliveries.update { m -> m + (conversationId to (m[conversationId].orEmpty() - sideId + sideId)) }
+            } else {
+                graph.safety.newTask(conversationId)
+                launchRun(conversationId) { appendSideChat(conversationId, sideId) }
+            }
+        }
+    }
+
+    private fun takeSideDeliveries(conversationId: String): List<String> = synchronized(jobs) {
+        _sideDeliveries.value[conversationId].orEmpty().also { _sideDeliveries.update { it - conversationId } }
+    }
+
+    private fun appendSideChat(conversationId: String, sideId: String) {
+        graph.conversations.update(conversationId) { c ->
+            val side = c.sideChats.firstOrNull { it.id == sideId }?.takeIf(SideChats::canDeliver) ?: return@update c
+            val text = PromptTemplates.render(
+                graph.app, "side_delivery",
+                mapOf("continued" to (side.deliveredUpTo != null), "transcript" to SideChats.transcript(SideChats.undelivered(side))),
+            )
+            c.copy(
+                messages = c.messages + ChatMessage(UUID.randomUUID().toString(), Role.USER, listOf(Part.Text(text)), System.currentTimeMillis(), sideChatId = sideId),
+                sideChats = c.sideChats.map { if (it.id == sideId) it.copy(deliveredUpTo = it.messages.last().id) else it },
+            )
+        }
     }
 
     /** Sends [text] now, or queues it to be sent as soon as the conversation's current run finishes. */
@@ -364,7 +405,10 @@ class AgentManager(private val graph: AppGraph) {
                     }
                     stopForQueued.remove(conversationId)
                     val next = listOfNotNull(queuedNow, pending?.joinToString("\n\n")).joinToString("\n\n")
+                    val sides = takeSideDeliveries(conversationId)
+                    sides.forEach { appendSideChat(conversationId, it) }
                     if (next.isNotBlank()) sendOrQueue(conversationId, next)
+                    else if (sides.isNotEmpty()) launchRun(conversationId) {}
                     // Suggest the user's next message (not while the conversation mode talks, nor if more is coming).
                     else if (loop && !com.agentr.voice.ConversationMode.isActive(conversationId)) graph.suggestions.generate(conversationId)
                 }
@@ -398,28 +442,18 @@ class AgentManager(private val graph: AppGraph) {
                 graph.conversations.get(id) ?: return
                 val activeMethod = settings.authMethod ?: method
                 val model = settings.modelFor(activeMethod)
-                val tools = graph.tools.enabled(settings, talking = com.agentr.voice.ConversationMode.isActive(id))
                 if (compactor.shouldCompact(id, settings, activeMethod, model)) {
                     compactWithStatus(id, activeMethod, model, settings, ContextCompactor.Mode.AUTO)
                 }
-                // Project (working directory) and global skills, read once per step.
-                val workDir = graph.conversations.get(id)?.workingDirectory
-                val project = workDir?.let { runCatching { com.agentr.skills.Skills.project(graph.app, it) }.getOrNull() }
-                val globalSkills = runCatching { com.agentr.skills.Skills.global(graph.app) }.getOrDefault(emptyList())
-                fun request() = LlmRequest(
-                    model = model,
-                    system = SystemPrompt.build(graph, settings, tools, workDir, project, globalSkills),
-                    messages = todoReminder(
+                suspend fun request() = buildRequest(
+                    id, activeMethod, model, settings,
+                    todoReminder(
                         id,
                         voiceReminder(
                             id,
                             ContextView.build(graph.conversations.get(id) ?: throw CancellationException("Conversación eliminada"), activeMethod),
                         ),
                     ),
-                    tools = tools.map { ToolSpec(it.name, it.description, it.parameters) },
-                    reasoning = graph.models.effectiveReasoning(activeMethod, model, settings.reasoning),
-                    maxOutputTokens = settings.maxOutputTokens,
-                    sessionId = id,
                 )
                 val completed = try {
                     callModel(id, activeMethod, request())
@@ -475,6 +509,24 @@ class AgentManager(private val graph: AppGraph) {
             savePartial(id, e.message ?: e.javaClass.simpleName, always = true)
             Notifications.finished(graph, id, failed = true)
         }
+    }
+
+    /** A request for the conversation [id]: the side conversations use the same instructions and tools as its agent. */
+    internal suspend fun buildRequest(id: String, method: AuthMethod, model: String, settings: AppSettings, messages: List<ChatMessage>): LlmRequest {
+        val tools = graph.tools.enabled(settings, talking = com.agentr.voice.ConversationMode.isActive(id))
+        // Project (working directory) and global skills.
+        val workDir = graph.conversations.get(id)?.workingDirectory
+        val project = workDir?.let { runCatching { com.agentr.skills.Skills.project(graph.app, it) }.getOrNull() }
+        val globalSkills = runCatching { com.agentr.skills.Skills.global(graph.app) }.getOrDefault(emptyList())
+        return LlmRequest(
+            model = model,
+            system = SystemPrompt.build(graph, settings, tools, workDir, project, globalSkills),
+            messages = messages,
+            tools = tools.map { ToolSpec(it.name, it.description, it.parameters) },
+            reasoning = graph.models.effectiveReasoning(method, model, settings.reasoning),
+            maxOutputTokens = settings.maxOutputTokens,
+            sessionId = id,
+        )
     }
 
     /** Persists streamed-but-unfinished text (and the error) so nothing visible is lost. */
@@ -554,7 +606,13 @@ class AgentManager(private val graph: AppGraph) {
         }
     }
 
-    private suspend fun callModel(id: String, method: AuthMethod, request: LlmRequest): LlmEvent.Completed {
+    private suspend fun callModel(id: String, method: AuthMethod, request: LlmRequest): LlmEvent.Completed =
+        callModel(method, request, onText = { _replyEvents.emit(ReplyEvent.Text(id, it)) }) { change -> updateRun(id, change) }
+
+    /** One response of the model, with retries. Its progress goes to a [LiveRun] through [update], and the new text to [onText]. */
+    internal suspend fun callModel(
+        method: AuthMethod, request: LlmRequest, onText: suspend (String) -> Unit = {}, update: ((LiveRun) -> LiveRun) -> Unit,
+    ): LlmEvent.Completed {
         var attempt = 0
         var forceRefresh = false
         while (true) {
@@ -568,7 +626,7 @@ class AgentManager(private val graph: AppGraph) {
                 lastPush = now
                 val text = draft.toString()
                 val thoughts = reasoning.toString()
-                updateRun(id) {
+                update {
                     it.copy(
                         draftText = text,
                         draftReasoning = thoughts,
@@ -584,7 +642,7 @@ class AgentManager(private val graph: AppGraph) {
                 provider.stream(request).collect { ev ->
                     if (firstToken) { firstToken = false; com.agentr.voice.VoiceTrace.mark("llm_first_token") }
                     when (ev) {
-                        is LlmEvent.TextDelta -> { draft.append(ev.text); _replyEvents.emit(ReplyEvent.Text(id, ev.text)); push() }
+                        is LlmEvent.TextDelta -> { draft.append(ev.text); onText(ev.text); push() }
                         is LlmEvent.ReasoningDelta -> { reasoning.append(ev.text); push() }
                         is LlmEvent.Completed -> result = ev
                     }
@@ -600,7 +658,7 @@ class AgentManager(private val graph: AppGraph) {
                 if (e.retryable && attempt < MAX_RETRIES && draft.isEmpty()) {
                     attempt++
                     val wait = (e.retryAfterMs ?: (2000L shl attempt)).coerceAtMost(30_000)
-                    updateRun(id) { it.copy(status = "Reintentando ($attempt/$MAX_RETRIES)… ${e.message?.take(60).orEmpty()}") }
+                    update { it.copy(status = "Reintentando ($attempt/$MAX_RETRIES)… ${e.message?.take(60).orEmpty()}") }
                     delay(wait)
                     continue
                 }

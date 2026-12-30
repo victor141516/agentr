@@ -53,6 +53,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.CallSplit
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -186,6 +187,21 @@ fun ChatScreen(
     var menuOpen by remember { mutableStateOf(false) }
     var modelSheet by rememberSaveable { mutableStateOf(false) }
     var routinesSheet by rememberSaveable { mutableStateOf(false) }
+    // The side conversation that is open, and the one drawn: the same, or the one sliding out.
+    var sideId by rememberSaveable { mutableStateOf<String?>(null) }
+    var sideShown by rememberSaveable { mutableStateOf<String?>(null) }
+    val sideProgress = androidx.compose.animation.core.animateFloatAsState(
+        if (sideId != null) 1f else 0f,
+        androidx.compose.animation.core.spring(stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow),
+        label = "side",
+        finishedListener = { if (it == 0f) sideShown = null },
+    )
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    fun openSide(id: String) {
+        focusManager.clearFocus()
+        sideShown = id
+        sideId = id
+    }
     var viewerImage by remember { mutableStateOf<Any?>(null) }
 
     LaunchedEffect(conversation == null) {
@@ -391,6 +407,7 @@ fun ChatScreen(
     }
 
     AppScaffold(
+        modifier = if (sideShown != null) Modifier.behindSideChat(sideProgress) else Modifier,
         topBar = {
             AppTopBar(
                 title = {
@@ -430,6 +447,12 @@ fun ChatScreen(
                             Icon(Icons.Rounded.MoreVert, contentDescription = "Más opciones")
                         }
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text("BTW") },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.CallSplit, contentDescription = null) },
+                                enabled = c.messages.isNotEmpty(),
+                                onClick = { menuOpen = false; openSide(java.util.UUID.randomUUID().toString()) },
+                            )
                             DropdownMenuItem(
                                 text = { Text("Modelo y razonamiento") },
                                 leadingIcon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
@@ -522,6 +545,8 @@ fun ChatScreen(
                     onAnswer = vm::answerQuestion,
                     onOpenImage = { viewerImage = File(it) },
                     onOpenConversation = { id -> if (id != conversationId) onOpenConversation(id) },
+                    conversationId = conversationId,
+                    onOpenSide = ::openSide,
                     extraPadding = extra,
                 )
             }
@@ -553,6 +578,8 @@ fun ChatScreen(
                         onAnswer = vm::answerQuestion,
                         onOpenImage = { viewerImage = File(it) },
                     onOpenConversation = { id -> if (id != conversationId) onOpenConversation(id) },
+                    conversationId = conversationId,
+                    onOpenSide = ::openSide,
                     )
                     androidx.compose.animation.AnimatedVisibility(
                         visible = showJump,
@@ -603,6 +630,10 @@ fun ChatScreen(
             },
             onDismiss = { routinesSheet = false },
         )
+    }
+
+    sideShown?.let { id ->
+        SideChatPanel(c, id, settings, open = sideId != null, progress = sideProgress, onClose = { focusManager.clearFocus(); sideId = null })
     }
 
     viewerImage?.let { model -> ImageViewerDialog(model, onDismiss = { viewerImage = null }) }
@@ -690,6 +721,8 @@ private fun MessageList(
     onAnswer: (String) -> Unit,
     onOpenImage: (String) -> Unit,
     onOpenConversation: (id: String) -> Unit,
+    conversationId: String,
+    onOpenSide: (sideId: String) -> Unit,
     /** Space the glass bars take at the top and bottom: the messages scroll underneath them. */
     extraPadding: PaddingValues = PaddingValues(),
 ) {
@@ -764,6 +797,8 @@ private fun MessageList(
                 is ChatItem.Files -> FileCards(item.paths, onOpenImage)
                 is ChatItem.Shown -> ShownCard(item.box)
                 is ChatItem.Conversations -> ConversationLinkList(item.links)
+                is ChatItem.Side -> SideChatCard(conversationId, item.side, onOpen = { onOpenSide(item.side.id) })
+                is ChatItem.SideDelivered -> SideDeliveredCard(item.side, onOpenSide)
                 is ChatItem.Tools -> ToolCallGroup(
                     calls = item.calls,
                     running = running,

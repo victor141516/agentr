@@ -35,6 +35,8 @@ class AppGraph(val app: Application) {
 
     val settings by lazy { SettingsRepository(app, scope) }
     val credentials by lazy { CredentialStore(app) }
+    /** Side conversations ("BTW"). */
+    val sideChats by lazy { com.agentr.agent.SideChats(this) }
     /** The audio device of dictation and the conversation mode, remembered per headset, car… */
     val audioDevices by lazy { com.agentr.voice.AudioDevices(app) }
     /** The user's keys and passwords the agent uses by name (docs/secrets.md). */
@@ -48,7 +50,7 @@ class AppGraph(val app: Application) {
         com.agentr.secrets.SecretStore(app, live = listOf(claude))
     }
     val auth by lazy { AuthManager(this) }
-    val conversations by lazy { ConversationRepository(app, scope).also { it.safeModeDefault = { settings.current.safeMode } } }
+    val conversations by lazy { ConversationRepository(app, scope).also { it.safeModeDefault = { settings.current.safeMode }; it.copyExtras = { from, to -> safety.boxes.copyAll(from, to) } } }
     val memory by lazy { MemoryRepository(app) }
     val routines by lazy { RoutineRepository(app) }
     val claudeCode by lazy { ClaudeCodeVersion(this) }

@@ -26,6 +26,8 @@ import java.util.UUID
 class ConversationRepository(context: Context, private val scope: CoroutineScope) {
     /** Where new conversations take their safe mode from (set by AppGraph: the settings' switch). */
     var safeModeDefault: () -> Boolean = { false }
+    /** Copies what is kept outside a conversation's file (safe mode's boxes) to its copy (set by AppGraph). */
+    var copyExtras: (from: String, to: String) -> Unit = { _, _ -> }
     private val dir = File(context.filesDir, "conversations").apply { mkdirs() }
     private val state = MutableStateFlow(load())
     private val pendingWrites = HashMap<String, Job>()
@@ -101,10 +103,30 @@ class ConversationRepository(context: Context, private val scope: CoroutineScope
             usage = kept.mapNotNull { it.usage }.fold(com.agentr.core.model.Usage()) { a, b -> a + b },
             contextTokens = if (end == source.messages.lastIndex) source.contextTokens else 0,
             trimBeforeId = source.trimBeforeId?.takeIf { t -> kept.any { it.id == t } },
+            // Safe mode is for good, also in a copy.
+            safeMode = source.safeMode,
+            tainted = source.tainted,
+            sideChats = source.sideChats.filter { s -> kept.any { it.id == s.afterMessageId } },
         )
+        copyExtras(id, fork.id)
         state.update { sorted(it + fork) }
         persist(fork.id)
         return fork
+    }
+
+    /** An exact copy of [id] with its own images, files and boxes, titled "Title (1)", "Title (2)"… Null if not found. */
+    fun duplicate(id: String): Conversation? {
+        val source = get(id) ?: return null
+        val copy = source.copy(
+            id = UUID.randomUUID().toString(),
+            title = cloneTitle(source.title, state.value.map { it.title }),
+            updatedAt = System.currentTimeMillis(),
+            messages = source.messages.map { m -> m.copy(parts = m.parts.map(::copyMedia)) },
+        )
+        copyExtras(id, copy.id)
+        state.update { sorted(it + copy) }
+        persist(copy.id)
+        return copy
     }
 
     private fun copyMedia(p: com.agentr.core.model.Part): com.agentr.core.model.Part = when (p) {
@@ -179,4 +201,12 @@ class ConversationRepository(context: Context, private val scope: CoroutineScope
             }
         }
     }
+}
+
+/** Title for a copy: the next number in parentheses. Up to three digits, so "Plan (2026)" keeps its year. */
+internal fun cloneTitle(title: String, existing: List<String>): String {
+    val base = title.replace(Regex(" \\(\\d{1,3}\\)$"), "")
+    val numbered = Regex(Regex.escape(base) + " \\((\\d{1,3})\\)")
+    val last = existing.maxOfOrNull { numbered.matchEntire(it)?.groupValues?.get(1)?.toInt() ?: 0 } ?: 0
+    return "$base (${last + 1})"
 }

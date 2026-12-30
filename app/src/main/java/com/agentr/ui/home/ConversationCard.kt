@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.IosShare
@@ -64,6 +65,7 @@ fun ConversationCard(
     onOpen: () -> Unit,
     onRename: () -> Unit,
     onTogglePin: () -> Unit,
+    onClone: () -> Unit,
     onExport: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
@@ -180,6 +182,11 @@ fun ConversationCard(
                             Icon(if (conversation.pinned) Icons.Outlined.PushPin else Icons.Rounded.PushPin, contentDescription = null)
                         },
                         onClick = { menu = false; onTogglePin() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Clonar") },
+                        leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) },
+                        onClick = { menu = false; onClone() },
                     )
                     DropdownMenuItem(
                         text = { Text("Exportar") },

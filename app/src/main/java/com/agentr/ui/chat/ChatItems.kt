@@ -27,6 +27,10 @@ sealed interface ChatItem {
     /** Conversations the agent shows with show_conversations, as cards that open them. */
     data class Conversations(override val key: String, val links: List<com.agentr.tools.history.ConversationLink>) : ChatItem
     data class Tools(override val key: String, val calls: List<ToolCallUi>) : ChatItem
+    /** A side conversation ("BTW"), after the turn it started in. */
+    data class Side(override val key: String, val side: com.agentr.core.model.SideChat) : ChatItem
+    /** The message that handed a side conversation to the agent. */
+    data class SideDelivered(override val key: String, val side: com.agentr.core.model.SideChat?) : ChatItem
     data class Error(override val key: String, val message: String) : ChatItem
 
     /** End of an assistant turn: copy/regenerate actions and token usage. */
@@ -51,7 +55,9 @@ sealed interface ChatItem {
 fun buildChatItems(
     messages: List<ChatMessage>,
     slots: (text: String, marked: Boolean) -> String = { t, _ -> t },
+    sideChats: List<com.agentr.core.model.SideChat> = emptyList(),
 ): List<ChatItem> {
+    val sidesAt = sideChats.groupBy { com.agentr.agent.SideChats.anchor(messages, it) }
     val results = HashMap<String, Part.ToolResult>()
     messages.forEach { m -> if (m.role == Role.TOOL) m.parts.forEach { if (it is Part.ToolResult) results[it.callId] = it } }
 
@@ -78,6 +84,12 @@ fun buildChatItems(
         }
     }
 
+    val sidesOfTurn = ArrayList<com.agentr.core.model.SideChat>()
+    fun flushSides() {
+        sidesOfTurn.forEach { out += ChatItem.Side("b-${it.id}", it) }
+        sidesOfTurn.clear()
+    }
+
     fun closeTurn(isLast: Boolean) {
         if (!turnOpen) return
         flushCalls()
@@ -87,17 +99,20 @@ fun buildChatItems(
         turnUsage = Usage()
     }
 
-    for (message in messages) {
+    for ((index, message) in messages.withIndex()) {
         when (message.role) {
             Role.USER -> {
                 closeTurn(isLast = false)
-                out += ChatItem.User(message)
+                flushSides()
+                out += if (message.sideChatId == null) ChatItem.User(message)
+                else ChatItem.SideDelivered("v-${message.id}", sideChats.firstOrNull { it.id == message.sideChatId })
             }
 
             Role.TOOL -> if (turnOpen) turnLastId = message.id
 
             Role.SUMMARY -> {
                 closeTurn(isLast = false)
+                flushSides()
                 message.parts.filterIsInstance<Part.Summary>().firstOrNull()?.let {
                     out += ChatItem.Summary("s-${message.id}", it.text, it.compactedMessages, it.native != null && it.text.isBlank())
                 }
@@ -111,8 +126,8 @@ fun buildChatItems(
                 }
                 turnLastId = message.id
                 message.usage?.let { turnUsage += it }
-                message.parts.forEachIndexed { index, part ->
-                    val key = "${message.id}-$index"
+                message.parts.forEachIndexed { partIndex, part ->
+                    val key = "${message.id}-$partIndex"
                     when (part) {
                         is Part.ToolCall -> pendingCalls += ToolCallUi(part, results[part.id])
                         is Part.Reasoning -> if (part.summary.isNotBlank()) {
@@ -134,7 +149,9 @@ fun buildChatItems(
                 }
             }
         }
+        sidesAt[index]?.let { sidesOfTurn += it }
     }
     closeTurn(isLast = true)
+    flushSides()
     return out
 }

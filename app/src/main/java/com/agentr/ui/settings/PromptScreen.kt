@@ -44,6 +44,8 @@ private val DESCRIPTIONS = mapOf(
     "working_directory" to "Directorio de trabajo",
     "project_instructions" to "Cabecera del AGENTS.md del proyecto",
     "skills" to "Skills",
+    "side_chat" to "Conversación paralela (BTW): aviso añadido a cada mensaje",
+    "side_delivery" to "Conversación paralela: cómo se entrega al agente principal",
     "voice" to "Modo conversación",
     "voice_car" to "Modo conversación en el coche",
     "voice_reminder" to "Recordatorio añadido a cada mensaje de voz",

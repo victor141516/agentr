@@ -257,7 +257,7 @@ class WebApi(private val context: Context, private val graph: AppGraph) {
 
     private fun preview(c: Conversation): String {
         val last = c.messages.lastOrNull { (it.role == Role.USER || it.role == Role.ASSISTANT) && it.text.isNotBlank() } ?: return ""
-        return (if (last.role == Role.USER) "Tú: " else "") + last.text.replace(Regex("\\s+"), " ").take(160)
+        return (if (last.role == Role.USER) "Tú: " else "") + com.agentr.agent.SideChats.visibleText(last).replace(Regex("\\s+"), " ").take(160)
     }
 
     fun conversationJson(c: Conversation): JsonObject = buildJsonObject {
@@ -297,7 +297,7 @@ class WebApi(private val context: Context, private val graph: AppGraph) {
                         m.parts.forEach { p ->
                             when (p) {
                                 is Part.Text -> add(buildJsonObject {
-                                    put("type", "text"); put("text", if (m.role == Role.ASSISTANT) slots(p.text) else p.text)
+                                    put("type", "text"); put("text", if (m.role == Role.ASSISTANT) slots(p.text) else if (m.sideChatId != null) "↪ " + com.agentr.agent.SideChats.DELIVERED else p.text)
                                 })
                                 is Part.Image -> add(buildJsonObject { put("type", "image"); put("path", p.path) })
                                 is Part.Reasoning -> if (p.summary.isNotBlank()) add(buildJsonObject { put("type", "reasoning"); put("text", p.summary) })

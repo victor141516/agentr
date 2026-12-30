@@ -29,7 +29,8 @@ object ConversationSearch {
         return conversations.mapNotNull { c ->
             val folder = folderOf(c)?.takeIf { q in fold(it) }
             var snippet: String? = null
-            val message = c.messages.asReversed().firstOrNull { m ->
+            // The side conversations were said too; their delivery only repeats them.
+            val message = (c.sideChats.flatMap { it.messages } + c.messages).asReversed().firstOrNull { m ->
                 snippet = snippet(visibleText(m), q, before = 30, after = 120)
                 snippet != null
             }
@@ -41,7 +42,7 @@ object ConversationSearch {
     fun folderOf(c: Conversation): String? = c.workingDirectory?.trimEnd('/')?.substringAfterLast('/')?.ifEmpty { null }
 
     private fun visibleText(m: ChatMessage): String = when (m.role) {
-        Role.USER -> m.text.takeUnless { it.startsWith(AUTOMATIC) }.orEmpty()
+        Role.USER -> m.text.takeUnless { it.startsWith(AUTOMATIC) || m.sideChatId != null }.orEmpty()
         Role.ASSISTANT -> m.text
         Role.TOOL, Role.SUMMARY -> ""
     }

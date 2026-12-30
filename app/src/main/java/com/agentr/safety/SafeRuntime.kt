@@ -222,7 +222,7 @@ class SafeRuntime(private val graph: AppGraph) {
 
     /** What the user wrote in this conversation (destinations must come from it). */
     private fun userTexts(conversationId: String): List<String> =
-        graph.conversations.get(conversationId)?.messages.orEmpty().filter { it.role == Role.USER }
+        graph.conversations.get(conversationId)?.messages.orEmpty().filter { it.role == Role.USER && it.sideChatId == null }
             .flatMap { m -> m.parts.filterIsInstance<Part.Text>().map { it.text } }
 
     /** The user's own secrets, to make sure none of them leaves (DLP). */

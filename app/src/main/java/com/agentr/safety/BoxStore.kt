@@ -39,7 +39,10 @@ class BoxStore(private val context: Context) {
     }
 
     private val random = SecureRandom()
+    /** By conversation and id: a copied conversation has boxes with the same ids. */
     private val index = ConcurrentHashMap<String, Box>()
+
+    private fun key(conversationId: String, id: String) = "$conversationId/$id"
 
     private fun dir(conversationId: String) = File(context.filesDir, "boxes/${conversationId.filter { it.isLetterOrDigit() || it == '-' }}")
 
@@ -53,17 +56,17 @@ class BoxStore(private val context: Context) {
         val d = dir(conversationId).apply { mkdirs() }
         File(d, "$id.txt").writeText(content)
         File(d, "$id.json").writeText(AppJson.encodeToString(Box.serializer(), box))
-        index[id] = box
+        index[key(conversationId, id)] = box
         return box
     }
 
     fun get(conversationId: String, id: String): Box? {
         if (!SafePolicy.BOX_ID.matches(id)) return null
-        index[id]?.let { return it.takeIf { b -> b.conversationId == conversationId } }
+        index[key(conversationId, id)]?.let { return it }
         val f = File(dir(conversationId), "$id.json")
         if (!f.isFile) return null
         return runCatching { AppJson.decodeFromString(Box.serializer(), f.readText()) }.getOrNull()
-            ?.takeIf { it.conversationId == conversationId }?.also { index[id] = it }
+            ?.takeIf { it.conversationId == conversationId }?.also { index[key(conversationId, id)] = it }
     }
 
     /** The content, for the runtime only (substitution at execution time, the quarantined model, the user). */
@@ -78,6 +81,18 @@ class BoxStore(private val context: Context) {
     /** Union of the boxes and everything they came from (P: taint propagation). */
     fun taintOf(conversationId: String, ids: Collection<String>): Set<String> =
         ids.flatMap { id -> listOf(id) + (get(conversationId, id)?.taint.orEmpty()) }.toSet()
+
+    /** Gives [to], a copy of the conversation [from], the same boxes: its messages name them by id. */
+    fun copyAll(from: String, to: String) {
+        val boxes = list(from)
+        if (boxes.isEmpty()) return
+        val target = dir(to).apply { mkdirs() }
+        boxes.forEach { b ->
+            val content = File(dir(from), "${b.id}.txt").takeIf(File::isFile) ?: return@forEach
+            content.copyTo(File(target, content.name), overwrite = true)
+            File(target, "${b.id}.json").writeText(AppJson.encodeToString(Box.serializer(), b.copy(conversationId = to)))
+        }
+    }
 
     fun deleteConversation(conversationId: String) {
         index.values.removeIf { it.conversationId == conversationId }

@@ -55,11 +55,11 @@ class ChatViewModel(private val graph: AppGraph, val conversationId: String) : V
     }
 
     val items: StateFlow<List<ChatItem>> = conversation
-        .map { it?.messages.orEmpty() }
+        .map { it?.messages.orEmpty() to it?.sideChats.orEmpty() }
         .distinctUntilChanged()
-        .map { buildChatItems(it, slots) }
+        .map { (messages, sides) -> buildChatItems(messages, slots, sides) }
         .flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.Eagerly, buildChatItems(conversation.value?.messages.orEmpty(), slots))
+        .stateIn(viewModelScope, SharingStarted.Eagerly, buildChatItems(conversation.value?.messages.orEmpty(), slots, conversation.value?.sideChats.orEmpty()))
 
     val run: StateFlow<LiveRun?> = graph.agent.runs
         .map { it[conversationId] }
