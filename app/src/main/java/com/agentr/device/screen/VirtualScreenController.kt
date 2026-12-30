@@ -155,10 +155,12 @@ class VirtualScreenController(
         val node = element?.node?.takeIf { element.editable }
         if (node != null) {
             val current = if (clear) "" else node.text?.toString()?.takeUnless { node.isShowingHintText }.orEmpty()
-            val args = Bundle().apply {
-                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, current + text)
-            }
-            if (node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+            val hint = node.hintText?.toString()
+            fun write(value: String) = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value)
+            })
+            if (write(current + text)) {
+                if (node.hadPlaceholderAsText(current, hint)) write(text)
                 val submitted = if (submit) {
                     run("input -d $d keyevent ${KeyEvent.KEYCODE_ENTER}")
                     " Pressed Enter."

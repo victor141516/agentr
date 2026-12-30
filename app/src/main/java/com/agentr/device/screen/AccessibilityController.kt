@@ -296,18 +296,24 @@ class AccessibilityController(
     /** Sets the text on the node itself; null when the field rejects it. */
     private fun setText(node: AccessibilityNodeInfo, text: String, clear: Boolean): String? {
         val current = if (node.isShowingHintText) "" else node.text?.toString().orEmpty()
+        val hint = node.hintText?.toString()
         val start = node.textSelectionStart
         val end = node.textSelectionEnd
-        val (newText, cursor) = when {
+        var (newText, cursor) = when {
             clear || node.isPassword -> text to text.length
             start in 0..current.length && end in start..current.length ->
                 current.replaceRange(start, end, text) to start + text.length
             else -> current + text to current.length + text.length
         }
-        val done = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
-            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, newText)
+        fun write(value: String) = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value)
         })
-        if (!done) return null
+        if (!write(newText)) return null
+        if (newText != text && node.hadPlaceholderAsText(current, hint)) {
+            newText = text
+            cursor = text.length
+            if (!write(newText)) throw ToolException("The field was left with its placeholder \"$current\" in the text. Type again with clear=true.")
+        }
         node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, Bundle().apply {
             putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, cursor)
             putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, cursor)
@@ -440,6 +446,7 @@ class AccessibilityController(
     private fun deleteBeforeCursor(node: AccessibilityNodeInfo): String? {
         val text = if (node.isShowingHintText) "" else node.text?.toString().orEmpty()
         if (text.isEmpty()) return "The field is already empty."
+        val hint = node.hintText?.toString()
         val end = node.textSelectionEnd.takeIf { it in 0..text.length } ?: text.length
         val start = node.textSelectionStart.takeIf { it in 0..end } ?: end
         val (newText, cursor) = when {
@@ -454,6 +461,12 @@ class AccessibilityController(
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, newText)
         })
         if (!ok) return null
+        if (node.hadPlaceholderAsText(text, hint)) {
+            node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
+            })
+            return "The field is already empty."
+        }
         node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, Bundle().apply {
             putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, cursor)
             putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, cursor)
