@@ -51,7 +51,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
@@ -73,20 +75,25 @@ import com.agentr.safety.SafePolicy
 import com.agentr.ui.components.Markdown
 
 /**
- * The main conversation while a side one is open, like the card behind in a pile: it moves to the left and turns, with its
- * right side further away. [progress] goes from 0 (in front) to 1. It cannot be used meanwhile, so it is hidden from
+ * The main conversation while a side one is open, like the card behind in a pile: it moves a little out of the screen to the
+ * left, turns slightly, with its right side further away, and goes out of focus. [progress] goes from 0 (in front) to 1. It cannot be used meanwhile, so it is hidden from
  * accessibility too.
  */
 internal fun Modifier.behindSideChat(progress: State<Float>): Modifier = graphicsLayer {
     val p = progress.value
     transformOrigin = TransformOrigin(0f, 0.5f)
-    translationX = -size.width * 0.05f * p
-    scaleX = 1f - 0.08f * p
-    scaleY = 1f - 0.08f * p
-    // Positive: the right edge goes away from the viewer.
-    rotationY = 26f * p
+    translationX = -size.width * 0.08f * p
+    scaleX = 1f - 0.06f * p
+    scaleY = 1f - 0.06f * p
+    // Positive: the right edge goes away from the viewer. The default camera is so close that a few degrees look like many.
+    cameraDistance = 12f * density
+    rotationY = 14f * p
     shape = RoundedCornerShape(28.dp)
     clip = true
+}.graphicsLayer {
+    // In a layer of its own, inside the one that cuts the corners, so their edge stays sharp.
+    val radius = 10.dp.toPx() * progress.value
+    renderEffect = if (radius < 0.5f) null else BlurEffect(radius, radius, TileMode.Clamp)
 }.clearAndSetSemantics { }
 
 /** A side conversation ("BTW"): a simple chat that slides in from the right over the main one. */

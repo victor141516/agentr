@@ -192,7 +192,8 @@ fun ChatScreen(
     var sideShown by rememberSaveable { mutableStateOf<String?>(null) }
     val sideProgress = androidx.compose.animation.core.animateFloatAsState(
         if (sideId != null) 1f else 0f,
-        androidx.compose.animation.core.spring(stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow),
+        // Slow at both ends.
+        androidx.compose.animation.core.tween(durationMillis = 450, easing = androidx.compose.animation.core.EaseInOutCubic),
         label = "side",
         finishedListener = { if (it == 0f) sideShown = null },
     )
