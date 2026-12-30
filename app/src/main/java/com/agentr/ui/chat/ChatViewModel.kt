@@ -24,10 +24,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
-import com.agentr.core.settings.VoiceEngine
-import com.agentr.voice.VoiceInput
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collectLatest
 
 /** Text and images to prefill in a chat's composer (share intents, example prompts). */
@@ -92,17 +88,15 @@ class ChatViewModel(private val graph: AppGraph, val conversationId: String) : V
 
 
     val canSend: Boolean
-        get() = if (dictation != null) !sendAfterDictation else input.text.isNotBlank() || attachments.isNotEmpty()
+        get() = if (dictation.session != null) !dictation.sending else input.text.isNotBlank() || attachments.isNotEmpty()
 
     /**
      * Sends the composer contents. Returns false when there is nothing to send or a turn is already running.
      * During a dictation it stops listening and sends as soon as the last words are transcribed.
      */
     fun sendComposer(): Boolean {
-        dictation?.let { capture ->
-            sendAfterDictation = true
-            capture.sendAfter.value = true
-            capture.stop()
+        if (dictation.session != null) {
+            dictation.finishAndSend()
             return false
         }
         if (!canSend || run.value != null) return false
@@ -118,99 +112,26 @@ class ChatViewModel(private val graph: AppGraph, val conversationId: String) : V
         return true
     }
 
-    fun appendDictation(text: String) {
-        val joined = joinDictation(input.text, text)
-        input = TextFieldValue(joined, TextRange(joined.length))
-    }
+    /** Dictation into this chat's box. */
+    val dictation = ComposerDictation(graph, viewModelScope, conversationId, read = { input }, write = { input = it }, send = { sendComposer() })
 
-    private fun joinDictation(current: String, text: String) = when {
-        current.isBlank() -> text
-        text.isBlank() || current.endsWith(' ') || current.endsWith('\n') -> current + text
-        else -> "$current $text"
-    }
+    // ---- Side conversations ("BTW") ----
 
-    // ---- Live dictation with a cloud engine (Claude / Codex): the text streams into the composer ----
-    // The dictation itself lives in VoiceInput (it outlives this screen); this ViewModel only attaches to the one
-    // for its conversation and mirrors it into the composer.
+    private val sideComposers = HashMap<String, SideComposer>()
+    private var newSide: String? = null
 
-    /** The capture in progress, or null. */
-    var dictation by mutableStateOf<VoiceInput.Session?>(null)
-        private set
+    /** The message box of the side conversation [id]. */
+    fun sideComposer(id: String): SideComposer = sideComposers.getOrPut(id) { SideComposer(graph, viewModelScope, conversationId, id) }
 
-    /** Message for the user when a dictation fails; the screen shows it once and clears it. */
-    var dictationError by mutableStateOf<String?>(null)
+    /** Id for a new side conversation: the same one, with what was written in it, until something is sent. */
+    fun newSideId(): String =
+        newSide?.takeIf { id -> conversation.value?.sideChats.orEmpty().none { it.id == id } }
+            ?: java.util.UUID.randomUUID().toString().also { newSide = it }
 
-    private var dictationJob: Job? = null
-    private var attached: VoiceInput.Session? = null
-    /** "Enviar" was pressed while dictating: send once the transcript is final (mirrors the session's flag). */
-    private var sendAfterDictation by mutableStateOf(false)
-
-    init {
-        viewModelScope.launch {
-            VoiceInput.dictations.map { it[conversationId] }.distinctUntilChanged().collect { capture ->
-                if (capture != null && capture !== attached) attach(capture)
-            }
-        }
-    }
-
-    fun startDictation(engine: VoiceEngine) {
-        if (dictation != null) return
-        // The conversation mode owns the microphone: dictation would take it away.
-        if (VoiceInput.active.value?.owner == VoiceInput.Owner.CONVERSATION) {
-            dictationError = "El modo conversación está usando el micrófono."
-            return
-        }
-        attach(VoiceInput.startDictation(graph, engine, conversationId, input.text))
-    }
-
-    /** Follows [capture] (new, or one that kept going while this screen was recreated) until its final text. */
-    private fun attach(capture: VoiceInput.Session) {
-        if (attached === capture) return
-        attached = capture
-        dictation = capture
-        sendAfterDictation = capture.sendAfter.value
-        dictationJob = viewModelScope.launch {
-            val live = launch { capture.text.collect { showDictation(capture, it) } }
-            try {
-                val text = capture.await()
-                live.cancel()
-                showDictation(capture, text)
-                if (text.isBlank()) dictationError = "No he oído nada."
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // Keep whatever was already transcribed.
-                dictationError = e.message ?: "No se pudo transcribir el audio."
-            } finally {
-                live.cancel()
-                if (dictation === capture) dictation = null
-                // Taken only once finished: if this ViewModel goes away mid-dictation, the next one attaches.
-                if (capture.result.isCompleted) VoiceInput.consume(capture)
-            }
-            if (capture.sendAfter.value) {
-                sendAfterDictation = false
-                sendComposer()
-            }
-        }
-    }
-
-    private fun showDictation(capture: VoiceInput.Session, text: String) {
-        val joined = joinDictation(capture.base, text)
-        input = TextFieldValue(joined, TextRange(joined.length))
-    }
-
-    /** Stops listening; what was said is transcribed and stays in the composer. */
+    /** Stops listening in every box; what was said stays in it. */
     fun finishDictation() {
-        dictation?.stop()
-    }
-
-    /** Discards the dictation and restores the composer. */
-    fun cancelDictation() {
-        val capture = dictation ?: return
-        VoiceInput.cancel(capture)
-        dictationJob?.cancel()
-        dictation = null
-        input = TextFieldValue(capture.base, TextRange(capture.base.length))
+        dictation.finish()
+        sideComposers.values.forEach { it.dictation.finish() }
     }
 
     fun addAttachments(uris: List<Uri>) {

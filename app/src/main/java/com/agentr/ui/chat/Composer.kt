@@ -401,7 +401,7 @@ private fun Modifier.acceptSuggestionOnDoubleTap(enabled: Boolean, onAccept: () 
  */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun MicButton(onVoice: () -> Unit) {
+internal fun MicButton(onVoice: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val graph = context.graph
     val settings by graph.settings.settings.collectAsStateWithLifecycle()
@@ -516,7 +516,7 @@ private fun ConversationButton(state: ConversationMode.State, onEnd: () -> Unit)
 
 /** Stop button pulsing with the microphone level: ends the dictation and leaves the text in the composer. */
 @Composable
-private fun DictationButton(dictation: VoiceInput.Session, onFinish: () -> Unit) {
+internal fun DictationButton(dictation: VoiceInput.Session, onFinish: () -> Unit) {
     val phase by dictation.phase.collectAsStateWithLifecycle()
     val level by dictation.level.collectAsStateWithLifecycle()
     val scale by animateFloatAsState(1f + level * 0.3f, label = "dictation level")

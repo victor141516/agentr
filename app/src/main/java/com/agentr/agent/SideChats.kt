@@ -61,6 +61,10 @@ class SideChats(private val graph: AppGraph) {
         jobs[sideId]?.cancel()
     }
 
+    fun stopAll() {
+        jobs.values.forEach { it.cancel() }
+    }
+
     private fun start(conversationId: String, sideId: String, prepare: () -> Unit) {
         synchronized(jobs) {
             if (jobs[sideId]?.isActive == true) return
@@ -83,6 +87,8 @@ class SideChats(private val graph: AppGraph) {
             jobs[sideId] = job
             job.start()
         }
+        // Keeps the answer coming with the panel closed and Agentr in the background.
+        AgentService.start(graph.app)
     }
 
     private suspend fun answer(conversationId: String, sideId: String) {

@@ -45,10 +45,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.BlurEffect
@@ -73,6 +70,7 @@ import com.agentr.core.stripMarkdown
 import com.agentr.graph
 import com.agentr.safety.SafePolicy
 import com.agentr.ui.components.Markdown
+import com.agentr.voice.CloudDictation
 
 /**
  * The main conversation while a side one is open, like the card behind in a pile: it moves a little out of the screen to the
@@ -99,7 +97,8 @@ internal fun Modifier.behindSideChat(progress: State<Float>): Modifier = graphic
 /** A side conversation ("BTW"): a simple chat that slides in from the right over the main one. */
 @Composable
 internal fun SideChatPanel(
-    conversation: Conversation, sideId: String, settings: AppSettings, open: Boolean, progress: State<Float>, onClose: () -> Unit,
+    conversation: Conversation, sideId: String, settings: AppSettings, composer: SideComposer, open: Boolean, progress: State<Float>,
+    onVoice: () -> Unit, onClose: () -> Unit,
 ) {
     val graph = LocalContext.current.graph
     val side = conversation.sideChats.firstOrNull { it.id == sideId }
@@ -142,9 +141,7 @@ internal fun SideChatPanel(
                     if (side != null) DeliverButton(conversation.id, side, busy = run != null)
                 }
                 SideMessages(conversation.id, side, run, settings, Modifier.weight(1f))
-                SideInput(sideId, settings.sendWithEnter, running = run != null, onStop = { graph.sideChats.stop(sideId) }) {
-                    graph.sideChats.send(conversation.id, sideId, it)
-                }
+                SideInput(composer, settings.sendWithEnter, running = run != null, onVoice = onVoice, onStop = { graph.sideChats.stop(sideId) })
             }
         }
     }
@@ -197,17 +194,27 @@ private fun SideMessages(conversationId: String, side: SideChat?, run: com.agent
 }
 
 @Composable
-private fun SideInput(sideId: String, sendWithEnter: Boolean, running: Boolean, onStop: () -> Unit, onSend: (String) -> Unit) {
-    var text by rememberSaveable(sideId) { mutableStateOf("") }
-    fun submit() {
-        if (running || text.isBlank()) return
-        onSend(text)
-        text = ""
+private fun SideInput(composer: SideComposer, sendWithEnter: Boolean, running: Boolean, onVoice: () -> Unit, onStop: () -> Unit) {
+    val dictation = composer.dictation
+    val listening = dictation.session
+    val phase = listening?.phase?.collectAsStateWithLifecycle()?.value
+    dictation.error?.let {
+        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 28.dp))
     }
     TextField(
-        value = text,
-        onValueChange = { text = it },
-        placeholder = { Text("Por cierto…") },
+        value = composer.input,
+        onValueChange = { composer.input = it; dictation.error = null },
+        readOnly = listening != null,
+        placeholder = {
+            Text(
+                when (phase) {
+                    CloudDictation.Phase.CONNECTING -> "Conectando…"
+                    CloudDictation.Phase.LISTENING -> "Te escucho…"
+                    CloudDictation.Phase.TRANSCRIBING -> "Transcribiendo…"
+                    null -> "Por cierto…"
+                },
+            )
+        },
         maxLines = 6,
         shape = RoundedCornerShape(28.dp),
         colors = TextFieldDefaults.colors(
@@ -220,10 +227,19 @@ private fun SideInput(sideId: String, sendWithEnter: Boolean, running: Boolean, 
             capitalization = KeyboardCapitalization.Sentences,
             imeAction = if (sendWithEnter) ImeAction.Send else ImeAction.Default,
         ),
-        keyboardActions = KeyboardActions(onSend = { submit() }),
+        keyboardActions = KeyboardActions(onSend = { composer.send() }),
+        leadingIcon = if (listening == null) null else {
+            { IconButton(onClick = dictation::cancel) { Icon(Icons.Rounded.Close, contentDescription = "Cancelar dictado") } }
+        },
         trailingIcon = {
-            if (running) IconButton(onClick = onStop) { Icon(Icons.Rounded.Stop, contentDescription = "Detener") }
-            else IconButton(onClick = ::submit, enabled = text.isNotBlank()) { Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Enviar") }
+            Row {
+                if (listening != null) DictationButton(listening, dictation::finish) else MicButton(onVoice)
+                if (running) IconButton(onClick = onStop) { Icon(Icons.Rounded.Stop, contentDescription = "Detener") }
+                else IconButton(
+                    onClick = composer::send,
+                    enabled = if (listening != null) !dictation.sending else composer.input.text.isNotBlank(),
+                ) { Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Enviar") }
+            }
         },
         modifier = Modifier.fillMaxWidth().padding(12.dp),
     )

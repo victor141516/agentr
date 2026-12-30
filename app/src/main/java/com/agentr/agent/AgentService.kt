@@ -16,7 +16,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 /**
- * Foreground service that keeps the process alive while any agent run is active, so the agent can
+ * Foreground service that keeps the process alive while any agent run or side conversation is active, so the agent can
  * keep operating other apps. Stops itself when the last run finishes.
  */
 class AgentService : LifecycleService() {
@@ -27,7 +27,7 @@ class AgentService : LifecycleService() {
         lifecycleScope.launch {
             // Stay alive while the agent runs or background work it started is still going (so it can be told
             // when that work ends, even with Agentr in the background).
-            kotlinx.coroutines.flow.combine(graph.agent.runs, com.agentr.tools.BackgroundTasks.running) { runs, bg -> runs to bg }
+            kotlinx.coroutines.flow.combine(graph.agent.runs, com.agentr.tools.BackgroundTasks.running, graph.sideChats.runs) { runs, bg, side -> (runs + side) to bg }
                 .collectLatest { (runs, bg) ->
                     val nm = getSystemService(android.app.NotificationManager::class.java)
                     when {
@@ -44,7 +44,10 @@ class AgentService : LifecycleService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
-        if (intent?.action == ACTION_STOP) graph.agent.stopAll()
+        if (intent?.action == ACTION_STOP) {
+            graph.agent.stopAll()
+            graph.sideChats.stopAll()
+        }
         return START_NOT_STICKY
     }
 
@@ -58,7 +61,7 @@ class AgentService : LifecycleService() {
             count > 1 -> "Agentr está trabajando en $count tareas"
             else -> "Agentr está trabajando"
         }
-        val text = run?.let { "Paso ${it.step} · ${it.status}" } ?: "Preparando…"
+        val text = run?.let { if (it.step > 0) "Paso ${it.step} · ${it.status}" else it.status } ?: "Preparando…"
         return Notification.Builder(this, AgentrApp.CHANNEL_AGENT)
             .setSmallIcon(R.drawable.ic_tile)
             .setContentTitle(title)

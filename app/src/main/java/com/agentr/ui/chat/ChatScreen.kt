@@ -200,6 +200,7 @@ fun ChatScreen(
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     fun openSide(id: String) {
         focusManager.clearFocus()
+        vm.finishDictation()
         sideShown = id
         sideId = id
     }
@@ -238,20 +239,22 @@ fun ChatScreen(
     val pickImages = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(maxItems = 8)) { uris ->
         vm.addAttachments(uris)
     }
+    /** Dictation into the box in front: the side conversation's when it is open. */
+    fun dictationInFront() = sideId?.let { vm.sideComposer(it).dictation } ?: vm.dictation
     val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
             ?.takeIf { it.isNotBlank() }
-            ?.let(vm::appendDictation)
+            ?.let { dictationInFront().append(it) }
     }
     val microphonePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) vm.startDictation(settings.voiceEngine)
-        else scope.launch { snackbar.showSnackbar("Agentr necesita permiso de micrófono para dictar") }
+        if (granted) dictationInFront().start(settings.voiceEngine)
+        else dictationInFront().error = "Agentr necesita permiso de micrófono para dictar"
     }
-    val dictationError = vm.dictationError
+    val dictationError = vm.dictation.error
     LaunchedEffect(dictationError) {
         if (dictationError != null) {
             snackbar.showSnackbar(dictationError)
-            vm.dictationError = null
+            vm.dictation.error = null
         }
     }
     fun launchVoice() {
@@ -259,7 +262,7 @@ fun ChatScreen(
         if (settings.voiceEngine != VoiceEngine.SYSTEM) {
             // Claude / Codex: the transcript streams straight into the composer.
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                vm.startDictation(settings.voiceEngine)
+                dictationInFront().start(settings.voiceEngine)
             } else {
                 microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
             }
@@ -274,7 +277,7 @@ fun ChatScreen(
         try {
             voice.launch(intent)
         } catch (_: ActivityNotFoundException) {
-            scope.launch { snackbar.showSnackbar("El dictado por voz no está disponible en este dispositivo") }
+            dictationInFront().error = "El dictado por voz no está disponible en este dispositivo"
         }
     }
     var voiceStarted by rememberSaveable { mutableStateOf(false) }
@@ -390,9 +393,9 @@ fun ChatScreen(
             onRemoveAttachment = vm::removeAttachment,
             onOpenAttachment = { viewerImage = it },
             onVoice = ::launchVoice,
-            dictation = vm.dictation,
-            onFinishDictation = vm::finishDictation,
-            onCancelDictation = vm::cancelDictation,
+            dictation = vm.dictation.session,
+            onFinishDictation = vm.dictation::finish,
+            onCancelDictation = vm.dictation::cancel,
             onSend = { submit() },
             onStop = vm::stop,
             queued = queuedMessage,
@@ -452,7 +455,7 @@ fun ChatScreen(
                                 text = { Text("BTW") },
                                 leadingIcon = { Icon(Icons.AutoMirrored.Rounded.CallSplit, contentDescription = null) },
                                 enabled = c.messages.isNotEmpty(),
-                                onClick = { menuOpen = false; openSide(java.util.UUID.randomUUID().toString()) },
+                                onClick = { menuOpen = false; openSide(vm.newSideId()) },
                             )
                             DropdownMenuItem(
                                 text = { Text("Modelo y razonamiento") },
@@ -634,7 +637,10 @@ fun ChatScreen(
     }
 
     sideShown?.let { id ->
-        SideChatPanel(c, id, settings, open = sideId != null, progress = sideProgress, onClose = { focusManager.clearFocus(); sideId = null })
+        SideChatPanel(
+            c, id, settings, vm.sideComposer(id), open = sideId != null, progress = sideProgress, onVoice = ::launchVoice,
+            onClose = { focusManager.clearFocus(); vm.finishDictation(); sideId = null },
+        )
     }
 
     viewerImage?.let { model -> ImageViewerDialog(model, onDismiss = { viewerImage = null }) }
